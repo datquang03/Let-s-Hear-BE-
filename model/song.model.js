@@ -1,0 +1,91 @@
+import mongoose from "mongoose";
+
+const songSchema = new mongoose.Schema(
+  {
+    title: {
+      type: String,
+      required: [true, "Vui lòng nhập tên bài hát!"],
+      trim: true,
+      maxlength: [200, "Tên bài hát không được vượt quá 200 ký tự!"],
+    },
+    artist: {
+      type: String,
+      default: "Chưa có tên tác giả",
+      trim: true,
+      maxlength: 100,
+    },
+    artistId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Artist",
+      index: true,
+    },
+    album: {
+      type: String,
+      default: "Chưa có tên album",
+      trim: true,
+      maxlength: 100,
+    },
+    genre: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 50,
+    },
+    releaseDate: {
+      type: Date,
+      default: null,
+    },
+    coverImage: {
+      type: String,
+      default: null,
+      maxlength: 2048,
+    },
+    audioFile: {
+      type: String,
+      required: [true, "Vui lòng tải lên tệp âm thanh!"],
+      trim: true,
+      maxlength: 2048,
+    },
+    duration: {
+      type: String,
+      default: "0:00",
+      required: [true, "Vui lòng nhập thời lượng bài hát!"],
+      validate: {
+        validator: (value) =>
+          /^\d{1,3}:[0-5]\d$/.test(value) ||
+          /^\d{1,3}:[0-5]\d:[0-5]\d$/.test(value),
+        message: "Thời lượng phải theo định dạng mm:ss hoặc hh:mm:ss",
+      },
+    },
+    format: {
+      type: String,
+      required: [true, "Vui lòng nhập định dạng tệp âm thanh!"],
+      default: "mp3",
+      lowercase: true,
+      trim: true,
+      match: /^[a-z0-9]{2,10}$/,
+    },
+    fileSize: {
+      type: Number,
+      default: 0,
+      required: [true, "Vui lòng nhập dung lượng tệp âm thanh!"],
+      min: 0,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Dung lượng tệp phải là số nguyên byte",
+      },
+    },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Vui lòng nhập ID người dùng sở hữu bài hát!"],
+    },
+    isDeleted: { type: Boolean, default: false },
+    deleteAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+
+const Song = mongoose.model("Song", songSchema);
+
+export default Song;

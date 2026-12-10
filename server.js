@@ -1,0 +1,45 @@
+import express from "express";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import helmet from "helmet";
+import cors from "cors";
+import morgan from "morgan";
+import connectDB from "./config/db.js";
+import authRoutes from "./routes/auth.route.js";
+import artistRoutes from "./routes/artist.route.js";
+import songRoutes from "./routes/song.route.js";
+import userRoutes from "./routes/user.route.js";
+dotenv.config();
+connectDB();
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173";
+
+app.use(helmet());
+app.use(cors({ origin: CLIENT_URL, credentials: true }));
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(morgan("dev"));
+app.use(
+  "/uploads",
+  (_req, res, next) => {
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    next();
+  },
+  express.static(fileURLToPath(new URL("./uploads/", import.meta.url))),
+);
+app.use("/api/auth", authRoutes);
+app.use("/api/artists", artistRoutes);
+app.use("/api/songs", songRoutes);
+app.use("/api/users", userRoutes);
+app.listen(PORT, () => {
+  console.log(`Server is running on port ${PORT}`);
+});
+app.get("/", (req, res) => {
+  res.json({
+    message: "Music Platform API is running!",
+  });
+});
+
+export default app;
