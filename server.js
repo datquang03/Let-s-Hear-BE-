@@ -10,7 +10,6 @@ import artistRoutes from "./routes/artist.route.js";
 import songRoutes from "./routes/song.route.js";
 import userRoutes from "./routes/user.route.js";
 dotenv.config();
-connectDB();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -21,6 +20,15 @@ app.use(cors({ origin: CLIENT_URL, credentials: true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan("dev"));
+app.use("/api", async (_req, res, next) => {
+  try {
+    await connectDB();
+  } catch (error) {
+    console.error("Không thể kết nối MongoDB", { name: error.name });
+    return res.status(503).json({ message: "Cơ sở dữ liệu tạm thời không khả dụng" });
+  }
+  return next();
+});
 app.use(
   "/uploads",
   (_req, res, next) => {
@@ -33,13 +41,16 @@ app.use("/api/auth", authRoutes);
 app.use("/api/artists", artistRoutes);
 app.use("/api/songs", songRoutes);
 app.use("/api/users", userRoutes);
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
 app.get("/", (req, res) => {
   res.json({
     message: "Music Platform API is running!",
   });
 });
+
+if (process.env.VERCEL !== "1") {
+  app.listen(PORT, () => {
+    console.log(`Server is running on port ${PORT}`);
+  });
+}
 
 export default app;

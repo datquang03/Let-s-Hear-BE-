@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { open, unlink } from "node:fs/promises";
+import { mkdir, open, unlink } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import multer from "multer";
 
@@ -54,15 +53,14 @@ const ACCEPTED_COVERS = {
   },
 };
 
-mkdirSync(songDirectory, { recursive: true });
-mkdirSync(coverDirectory, { recursive: true });
-
 const storage = multer.diskStorage({
-  destination: (_req, file, callback) =>
-    callback(
-      null,
-      file.fieldname === "coverImage" ? coverDirectory : songDirectory,
-    ),
+  destination: (_req, file, callback) => {
+    const directory = file.fieldname === "coverImage" ? coverDirectory : songDirectory;
+    mkdir(directory, { recursive: true }).then(
+      () => callback(null, directory),
+      (error) => callback(error),
+    );
+  },
   filename: (_req, file, callback) => {
     const extension = file.originalname
       .slice(file.originalname.lastIndexOf("."))

@@ -1,14 +1,18 @@
-// connect db
 import mongoose from "mongoose";
 
+let pendingConnection;
+
 const connectDB = async () => {
-  try {
-    const conn = await mongoose.connect(process.env.MONGO_URI);
-    console.log(`MongoDB Connected: ${conn.connection.host}`);
-  } catch (error) {
-    console.error("Error connecting to MongoDB:", error);
-    process.exit(1);
+  if (mongoose.connection.readyState === 1) return;
+
+  const uri = process.env.MONGO_URI?.trim() || process.env.MONGODB_URI?.trim();
+  if (!uri) {
+    throw new Error("Thiếu biến môi trường MONGO_URI hoặc MONGODB_URI");
   }
+
+  pendingConnection ??= mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 })
+    .finally(() => { pendingConnection = undefined; });
+  await pendingConnection;
 };
 
 export default connectDB;

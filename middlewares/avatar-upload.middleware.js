@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import multer from "multer";
 
@@ -19,9 +19,13 @@ export const artistAvatarDirectory = fileURLToPath(
 );
 
 const createAvatarUpload = (directory) => {
-  mkdirSync(directory, { recursive: true });
   const storage = multer.diskStorage({
-    destination: (_req, _file, callback) => callback(null, directory),
+    destination: (_req, _file, callback) => {
+      mkdir(directory, { recursive: true }).then(
+        () => callback(null, directory),
+        (error) => callback(error),
+      );
+    },
     filename: (_req, file, callback) => {
       const extension = IMAGE_EXTENSIONS[file.mimetype];
       callback(null, `${randomUUID()}${extension}`);
