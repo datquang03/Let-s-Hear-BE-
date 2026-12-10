@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { head } from "@vercel/blob";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { parseWebStream } from "music-metadata";
 
@@ -46,36 +45,67 @@ export const createSongUploadToken = async (req, res) => {
 };
 
 export const readSongBlob = async (value, kind, userId) => {
-  if (!songBlobEnabled() || typeof value !== "string") throw new Error("Invalid Blob URL");
+  const label = kind === "cover" ? "Ảnh bìa" : "Tệp nhạc";
   const config = media[kind];
-  const origin = new URL(process.env.SONG_BLOB_ORIGIN);
-  const url = new URL(value);
+  const origin = URL.parse(process.env.SONG_BLOB_ORIGIN?.trim() ?? "");
+  if (!songBlobEnabled() || origin?.protocol !== "https:" ||
+      !origin.hostname.endsWith(".public.blob.vercel-storage.com")) {
+    throw new SongBlobError(503, "SONG_BLOB_ORIGIN chưa được cấu hình đúng trên backend");
+  }
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  if (!url || url.origin !== origin.origin || url.username || url.password || url.search || url.hash) {
+    throw new SongBlobError(400, `${label} không thuộc kho Blob được cấu hình trên backend`);
+  }
   const [, directory, owner, filename, ...extra] = url.pathname.split("/");
   const format = filename?.split(".").at(-1);
   if (
-    origin.protocol !== "https:" || !origin.hostname.endsWith(".public.blob.vercel-storage.com") ||
-    url.origin !== origin.origin || url.username || url.password || url.search || url.hash ||
     directory !== config.directory || owner !== userId || extra.length ||
     !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}\.[a-z\d]+$/.test(filename ?? "") ||
     !Object.hasOwn(config.types, format)
   ) {
-    throw new Error("Invalid Blob URL");
+    throw new SongBlobError(400, `Đường dẫn Blob của ${label.toLowerCase()} không hợp lệ cho tài khoản này`);
   }
 
-  const blob = await head(url.href, { abortSignal: AbortSignal.timeout(10_000) });
-  if (blob.size < 1 || blob.size > config.limit || blob.contentType !== config.types[format]) {
-    throw new Error("Invalid Blob metadata");
-  }
-  if (kind === "cover") return { coverImage: url.href };
-
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(20_000) });
-  if (!response.ok || !response.body) throw new Error("Blob unavailable");
+  let response;
   try {
+    response = await fetch(url, {
+      method: kind === "cover" ? "HEAD" : "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch {
+    throw new SongBlobError(502, `Backend chưa đọc được ${label.toLowerCase()} từ Blob`);
+  }
+  try {
+    if (response.status === 404) {
+      throw new SongBlobError(400, `${label} chưa có trên Blob hoặc đã bị xóa`);
+    }
+    if (!response.ok) {
+      throw new SongBlobError(502, `Blob không trả được ${label.toLowerCase()} (HTTP ${response.status})`);
+    }
+    const size = Number(response.headers.get("content-length"));
+    const mimeType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (!Number.isSafeInteger(size) || size < 1 || size > config.limit || mimeType !== config.types[format]) {
+      throw new SongBlobError(400, `${label} trên Blob có dung lượng hoặc định dạng không hợp lệ`);
+    }
+    if (kind === "cover") return { coverImage: url.href };
+    if (!response.body) throw new SongBlobError(502, "Blob không trả nội dung tệp nhạc");
+
     const metadata = await parseWebStream(response.body, {
-      mimeType: blob.contentType, size: blob.size,
+      mimeType, size, path: filename,
     }, { duration: true });
-    return { audioFile: url.href, format, fileSize: blob.size, metadata };
+    return { audioFile: url.href, format, fileSize: size, metadata };
+  } catch (error) {
+    if (error instanceof SongBlobError) throw error;
+    throw new SongBlobError(400, "Không đọc được nội dung MP3 hoặc MP4 trên Blob");
   } finally {
-    if (!response.body.locked) await response.body.cancel().catch(() => {});
+    if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
   }
 };
+
+export class SongBlobError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}

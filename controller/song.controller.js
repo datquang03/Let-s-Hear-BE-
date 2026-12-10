@@ -7,7 +7,7 @@ import ListeningHistory from "../model/listeningHistory.model.js";
 import Favorite from "../model/favorite.model.js";
 import Artist from "../model/artist.model.js";
 import Song from "../model/song.model.js";
-import { readSongBlob } from "../service/song-blob.service.js";
+import { readSongBlob, SongBlobError } from "../service/song-blob.service.js";
 
 const MAX_PAGE_SIZE = 100;
 const MAX_SEARCH_LENGTH = 100;
@@ -137,7 +137,9 @@ const getBlobSongFields = async (req) => {
   if (blobAudioUrl !== undefined) {
     const { metadata, ...audio } = await readSongBlob(blobAudioUrl, "audio", req.user.id);
     const duration = formatDuration(metadata.format.duration);
-    if (!duration || !metadata.format.numberOfChannels) throw new Error("Invalid audio");
+    if (!duration || !metadata.format.numberOfChannels) {
+      throw new SongBlobError(400, "Tệp nhạc trên Blob thiếu luồng âm thanh hoặc thời lượng hợp lệ");
+    }
     Object.assign(fields, audio, { duration });
   }
   if (blobCoverUrl !== undefined) {
@@ -149,9 +151,13 @@ const getBlobSongFields = async (req) => {
 const resolveBlobSongFields = async (req, res) => {
   try {
     return await getBlobSongFields(req);
-  } catch {
+  } catch (error) {
     await removeUploadedFiles(req);
-    res.status(400).json({ message: "Tệp nhạc hoặc ảnh bìa trên Blob không hợp lệ hoặc chưa tải lên xong" });
+    if (error instanceof SongBlobError) {
+      res.status(error.status).json({ message: error.message });
+    } else {
+      sendError(res, error, "Không thể kiểm tra tệp trên Blob");
+    }
     return null;
   }
 };
