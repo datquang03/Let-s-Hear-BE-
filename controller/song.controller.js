@@ -7,6 +7,7 @@ import ListeningHistory from "../model/listeningHistory.model.js";
 import Favorite from "../model/favorite.model.js";
 import Artist from "../model/artist.model.js";
 import Song from "../model/song.model.js";
+import { readSongBlob } from "../service/song-blob.service.js";
 
 const MAX_PAGE_SIZE = 100;
 const MAX_SEARCH_LENGTH = 100;
@@ -128,6 +129,31 @@ const getUploadedAudioFields = async (file) => {
       fileSize: file.size,
     },
   };
+};
+
+const getBlobSongFields = async (req) => {
+  const { blobAudioUrl, blobCoverUrl } = req.body || {};
+  const fields = {};
+  if (blobAudioUrl !== undefined) {
+    const { metadata, ...audio } = await readSongBlob(blobAudioUrl, "audio", req.user.id);
+    const duration = formatDuration(metadata.format.duration);
+    if (!duration || !metadata.format.numberOfChannels) throw new Error("Invalid audio");
+    Object.assign(fields, audio, { duration });
+  }
+  if (blobCoverUrl !== undefined) {
+    Object.assign(fields, await readSongBlob(blobCoverUrl, "cover", req.user.id));
+  }
+  return fields;
+};
+
+const resolveBlobSongFields = async (req, res) => {
+  try {
+    return await getBlobSongFields(req);
+  } catch {
+    await removeUploadedFiles(req);
+    res.status(400).json({ message: "Tệp nhạc hoặc ảnh bìa trên Blob không hợp lệ hoặc chưa tải lên xong" });
+    return null;
+  }
 };
 
 const sendError = (res, error, message) => {
@@ -557,7 +583,7 @@ export const createSong = async (req, res) => {
   }
   const audioFile = req.files?.audioFile?.[0];
   const coverImage = req.files?.coverImage?.[0];
-  if (!audioFile) {
+  if (!audioFile && req.body?.blobAudioUrl === undefined) {
     await removeUploadedFiles(req);
     return res.status(400).json({
       message: "Vui lòng đính kèm tệp nhạc trong trường FormData 'audioFile'",
@@ -567,7 +593,9 @@ export const createSong = async (req, res) => {
   try {
     const artist = await resolveSongArtist(req, res);
     if (!artist) return;
-    const audio = await getUploadedAudioFields(audioFile);
+    const blobFields = await resolveBlobSongFields(req, res);
+    if (!blobFields) return;
+    const audio = audioFile ? await getUploadedAudioFields(audioFile) : { fields: {} };
     if (audio.error) {
       await removeUploadedFiles(req);
       return res.status(400).json({ message: audio.error });
@@ -576,6 +604,7 @@ export const createSong = async (req, res) => {
     const { payload, errors } = normalizeSongPayload(
       {
         ...(req.body || {}),
+        ...blobFields,
         ...audio.fields,
         artist: artist.name,
         ...(coverImage
@@ -622,14 +651,15 @@ export const updateSong = async (req, res) => {
 
     const audioFile = req.files?.audioFile?.[0];
     const coverImage = req.files?.coverImage?.[0];
-    let uploadedFields = {};
+    const uploadedFields = await resolveBlobSongFields(req, res);
+    if (!uploadedFields) return;
     if (audioFile) {
       const audio = await getUploadedAudioFields(audioFile);
       if (audio.error) {
         await removeUploadedFiles(req);
         return res.status(400).json({ message: audio.error });
       }
-      uploadedFields = { ...audio.fields };
+      Object.assign(uploadedFields, audio.fields);
     }
     if (coverImage) {
       uploadedFields.coverImage = `/uploads/covers/${coverImage.filename}`;
@@ -668,10 +698,10 @@ export const updateSong = async (req, res) => {
     Object.assign(song, payload);
     await song.save();
     saved = true;
-    if (audioFile && previousAudioFile !== song.audioFile) {
+    if (uploadedFields.audioFile && previousAudioFile !== song.audioFile) {
       await removeStoredSongFile(previousAudioFile);
     }
-    if (coverImage && previousCoverImage !== song.coverImage) {
+    if (uploadedFields.coverImage && previousCoverImage !== song.coverImage) {
       await removeStoredCoverFile(previousCoverImage);
     }
 
