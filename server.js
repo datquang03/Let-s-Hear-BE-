@@ -6,6 +6,7 @@ import cors from "cors";
 import morgan from "morgan";
 import connectDB from "./config/db.js";
 import authRoutes from "./routes/auth.route.js";
+import albumRoutes from "./routes/album.route.js";
 import artistRoutes from "./routes/artist.route.js";
 import songRoutes from "./routes/song.route.js";
 import userRoutes from "./routes/user.route.js";
@@ -38,6 +39,7 @@ app.use(
   express.static(fileURLToPath(new URL("./uploads/", import.meta.url))),
 );
 app.use("/api/auth", authRoutes);
+app.use("/api/albums", albumRoutes);
 app.use("/api/artists", artistRoutes);
 app.use("/api/songs", songRoutes);
 app.use("/api/users", userRoutes);

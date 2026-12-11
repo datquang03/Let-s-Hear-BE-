@@ -1,13 +1,14 @@
 import mongoose from "mongoose";
 import { unlink } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { parseFile } from "music-metadata";
 import { fileURLToPath } from "node:url";
 import ListeningHistory from "../model/listeningHistory.model.js";
 import Favorite from "../model/favorite.model.js";
 import Artist from "../model/artist.model.js";
+import Album, { ACTIVE_ALBUM_FILTER } from "../model/album.model.js";
 import Song from "../model/song.model.js";
-import { readSongBlob, SongBlobError } from "../service/song-blob.service.js";
+import { analyzeStoredSongAudio, readSongBlob, SongBlobError } from "../service/song-blob.service.js";
+import { analyzeSongAudio } from "../service/song-waveform.service.js";
 
 const MAX_PAGE_SIZE = 100;
 const MAX_SEARCH_LENGTH = 100;
@@ -80,41 +81,13 @@ const removeStoredCoverFile = (coverImage) =>
     "ảnh bìa",
   );
 
-const formatDuration = (duration) => {
-  if (
-    !Number.isFinite(duration) ||
-    duration <= 0 ||
-    duration > MAX_LISTEN_SECONDS
-  ) {
-    return null;
-  }
-
-  const totalSeconds = Math.round(duration);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (value) => String(value).padStart(2, "0");
-
-  return hours > 0
-    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
-    : `${minutes}:${pad(seconds)}`;
-};
-
 const getUploadedAudioFields = async (file) => {
-  let metadata;
+  let waveform;
   try {
-    metadata = await parseFile(file.path, { duration: true });
+    waveform = await analyzeSongAudio(file.path);
   } catch {
     return {
       error: "Không đọc được tệp nhạc; hãy tải lên tệp MP3 hoặc MP4 hợp lệ.",
-    };
-  }
-
-  const duration = formatDuration(metadata.format.duration);
-  if (!duration || !metadata.format.numberOfChannels) {
-    return {
-      error:
-        "Tệp không có luồng audio hợp lệ hoặc thời lượng không được hỗ trợ.",
     };
   }
 
@@ -124,7 +97,7 @@ const getUploadedAudioFields = async (file) => {
   return {
     fields: {
       audioFile: `/uploads/songs/${file.filename}`,
-      duration,
+      ...waveform,
       format: extension,
       fileSize: file.size,
     },
@@ -135,12 +108,7 @@ const getBlobSongFields = async (req) => {
   const { blobAudioUrl, blobCoverUrl } = req.body || {};
   const fields = {};
   if (blobAudioUrl !== undefined) {
-    const { metadata, ...audio } = await readSongBlob(blobAudioUrl, "audio", req.user.id);
-    const duration = formatDuration(metadata.format.duration);
-    if (!duration || !metadata.format.numberOfChannels) {
-      throw new SongBlobError(400, "Tệp nhạc trên Blob thiếu luồng âm thanh hoặc thời lượng hợp lệ");
-    }
-    Object.assign(fields, audio, { duration });
+    Object.assign(fields, await readSongBlob(blobAudioUrl, "audio", req.user.id));
   }
   if (blobCoverUrl !== undefined) {
     Object.assign(fields, await readSongBlob(blobCoverUrl, "cover", req.user.id));
@@ -215,22 +183,35 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const withArtist = (song, artist) => ({
   ...song,
+  peaks: song.peaks ?? [],
+  durationSeconds: song.durationSeconds ?? null,
   artist: artist?.name ?? song.artist,
   artistDetails: artist
     ? { _id: artist._id, name: artist.name, avatar: artist.avatar }
     : null,
 });
 
-const artistNameFilters = async (name) => {
-  const ids = await Artist.distinct("_id", { name });
-  return [{ artistId: null, artist: name }, { artistId: { $in: ids } }];
+const withAlbum = (song, album) => ({
+  ...song,
+  album: album?.name ?? song.album,
+  albumDetails: album
+    ? { _id: album._id, name: album.name, coverImage: album.coverImage }
+    : null,
+});
+
+const relatedNameFilters = async (field, name) => {
+  const Model = field === "artist" ? Artist : Album;
+  const ids = await Model.distinct("_id", { name });
+  const ref = `${field}Id`;
+  return [{ [ref]: null, [field]: name }, { [ref]: { $in: ids } }];
 };
 
 const getListenCounts = async (songs) => {
   if (songs.length === 0) return songs;
 
   const artistIds = songs.flatMap(({ artistId }) => artistId ? [artistId] : []);
-  const [counts, artists] = await Promise.all([
+  const albumIds = songs.flatMap(({ albumId }) => albumId ? [albumId] : []);
+  const [counts, artists, albums] = await Promise.all([
     ListeningHistory.aggregate([
       { $match: { song: { $in: songs.map((song) => song._id) } } },
       { $group: { _id: "$song", totalListens: { $sum: 1 } } },
@@ -238,14 +219,21 @@ const getListenCounts = async (songs) => {
     artistIds.length
       ? Artist.find({ _id: { $in: artistIds } }).select("name avatar").lean()
       : [],
+    albumIds.length
+      ? Album.find({ _id: { $in: albumIds } }).select("name coverImage").lean()
+      : [],
   ]);
   const countsBySong = new Map(
     counts.map((entry) => [String(entry._id), entry.totalListens]),
   );
 
   const artistsById = new Map(artists.map((artist) => [String(artist._id), artist]));
+  const albumsById = new Map(albums.map((album) => [String(album._id), album]));
   return songs.map((song) => ({
-    ...withArtist(song, artistsById.get(String(song.artistId))),
+    ...withAlbum(
+      withArtist(song, artistsById.get(String(song.artistId))),
+      albumsById.get(String(song.albumId)),
+    ),
     totalListens: countsBySong.get(String(song._id)) || 0,
   }));
 };
@@ -256,14 +244,17 @@ const listSongs = async (req, res, filter, message) => {
 
   try {
     const query = { ...ACTIVE_SONG_FILTER, ...filter };
-    if (query.artist instanceof RegExp) {
-      query.$and = [{ $or: await artistNameFilters(query.artist) }];
-      delete query.artist;
-    }
-    const artistSearch = query.$or?.find((condition) => condition.artist);
-    if (artistSearch) {
-      query.$or = query.$or.filter((condition) => condition !== artistSearch)
-        .concat(await artistNameFilters(artistSearch.artist));
+    for (const field of ["artist", "album"]) {
+      if (query[field] instanceof RegExp) {
+        query.$and ??= [];
+        query.$and.push({ $or: await relatedNameFilters(field, query[field]) });
+        delete query[field];
+      }
+      const genericSearch = query.$or?.find((condition) => condition[field]);
+      if (genericSearch) {
+        query.$or = query.$or.filter((condition) => condition !== genericSearch)
+          .concat(await relatedNameFilters(field, genericSearch[field]));
+      }
     }
     const [songs, total] = await Promise.all([
       Song.find(query)
@@ -426,6 +417,25 @@ const resolveSongArtist = async (req, res) => {
     return null;
   }
   return artist;
+};
+
+const resolveSongAlbum = async (req, res) => {
+  const albumId = req.body?.albumId;
+  if (albumId === undefined) return undefined;
+  if (albumId === null || albumId === "") return null;
+  if (!mongoose.isObjectIdOrHexString(albumId)) {
+    await removeUploadedFiles(req);
+    res.status(400).json({ message: "albumId không hợp lệ" });
+    return false;
+  }
+  const album = await Album.findOne({ _id: albumId, ...ACTIVE_ALBUM_FILTER })
+    .select("name coverImage").lean();
+  if (!album) {
+    await removeUploadedFiles(req);
+    res.status(404).json({ message: "Album không tồn tại" });
+    return false;
+  }
+  return album;
 };
 
 const getSearchTerm = (value, field, res) => {
@@ -599,6 +609,8 @@ export const createSong = async (req, res) => {
   try {
     const artist = await resolveSongArtist(req, res);
     if (!artist) return;
+    const album = await resolveSongAlbum(req, res);
+    if (album === false) return;
     const blobFields = await resolveBlobSongFields(req, res);
     if (!blobFields) return;
     const audio = audioFile ? await getUploadedAudioFields(audioFile) : { fields: {} };
@@ -613,6 +625,7 @@ export const createSong = async (req, res) => {
         ...blobFields,
         ...audio.fields,
         artist: artist.name,
+        ...(album ? { album: album.name } : {}),
         ...(coverImage
           ? { coverImage: `/uploads/covers/${coverImage.filename}` }
           : {}),
@@ -628,11 +641,14 @@ export const createSong = async (req, res) => {
 
     const song = await Song.create({
       ...payload,
+      peaks: audio.fields.peaks ?? blobFields.peaks,
+      durationSeconds: audio.fields.durationSeconds ?? blobFields.durationSeconds,
       artistId: artist._id,
+      ...(album ? { albumId: album._id } : {}),
       owner: req.user.id,
     });
     return res.status(201).json({
-      data: { ...withArtist(song.toObject(), artist), totalListens: 0 },
+      data: { ...withAlbum(withArtist(song.toObject(), artist), album), totalListens: 0 },
     });
   } catch (error) {
     await removeUploadedFiles(req);
@@ -681,16 +697,35 @@ export const updateSong = async (req, res) => {
       uploadedFields.artist = song.artist;
     }
 
+    const album = await resolveSongAlbum(req, res);
+    if (album === false) return;
+    if (album) uploadedFields.album = album.name;
+    else if (album === null) uploadedFields.album = req.body.album ?? "Chưa có tên album";
+    else if (song.albumId && req.body?.album !== undefined) uploadedFields.album = song.album;
+
     const { payload, errors } = normalizeSongPayload(
       { ...(req.body || {}), ...uploadedFields },
       false,
     );
     if (uploadedFields.artistId) payload.artistId = uploadedFields.artistId;
+    if (album !== undefined) payload.albumId = album?._id ?? null;
     if (errors.length) {
       await removeUploadedFiles(req);
       return res
         .status(400)
         .json({ message: "Dữ liệu bài hát không hợp lệ", errors });
+    }
+    if (uploadedFields.peaks) {
+      payload.peaks = uploadedFields.peaks;
+      payload.durationSeconds = uploadedFields.durationSeconds;
+    } else if (payload.audioFile && payload.audioFile !== song.audioFile) {
+      try {
+        Object.assign(payload, await analyzeStoredSongAudio(payload.audioFile, song.owner));
+      } catch (error) {
+        await removeUploadedFiles(req);
+        return res.status(error instanceof SongBlobError ? error.status : 400)
+          .json({ message: "Không thể phân tích tệp âm thanh được chọn" });
+      }
     }
     if (Object.keys(payload).length === 0) {
       await removeUploadedFiles(req);
@@ -819,11 +854,16 @@ export const getSongsByArtist = (req, res) =>
     ? listSongs(req, res, { artistId: req.params.artistId }, "Không thể lấy bài hát theo nghệ sĩ")
     : getSongsByArtistName(req, res);
 
-export const getSongsByAlbum = getSongsByField(
+const getSongsByAlbumName = getSongsByField(
   "album",
   "albumId",
   "Không thể lấy bài hát theo album",
 );
+
+export const getSongsByAlbum = (req, res) =>
+  mongoose.isObjectIdOrHexString(req.params.albumId)
+    ? listSongs(req, res, { albumId: req.params.albumId }, "Không thể lấy bài hát theo album")
+    : getSongsByAlbumName(req, res);
 
 export const getSongsByTitle = getSongsByField(
   "title",

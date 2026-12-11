@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { access, mkdtemp, rmdir, unlink } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
-import { parseWebStream } from "music-metadata";
+import { analyzeSongAudio } from "./song-waveform.service.js";
 
 const media = {
   audio: {
@@ -91,16 +97,52 @@ export const readSongBlob = async (value, kind, userId) => {
     if (kind === "cover") return { coverImage: url.href };
     if (!response.body) throw new SongBlobError(502, "Blob không trả nội dung tệp nhạc");
 
-    const metadata = await parseWebStream(response.body, {
-      mimeType, size, path: filename,
-    }, { duration: true });
-    return { audioFile: url.href, format, fileSize: size, metadata };
+    const directory = await mkdtemp(join(tmpdir(), "song-audio-"));
+    const path = join(directory, filename);
+    try {
+      let bytes = 0;
+      const sizeLimit = new Transform({
+        transform(chunk, _encoding, callback) {
+          bytes += chunk.length;
+          if (bytes > size) callback(new Error("Dung lượng Blob vượt giới hạn"));
+          else callback(null, chunk);
+        },
+      });
+      await pipeline(response.body, sizeLimit, createWriteStream(path));
+      if (bytes !== size) throw new Error("Tệp nhạc trên Blob tải chưa đầy đủ");
+      const waveform = await analyzeSongAudio(path);
+      return { audioFile: url.href, format, fileSize: size, ...waveform };
+    } finally {
+      await unlink(path).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      await rmdir(directory);
+    }
   } catch (error) {
     if (error instanceof SongBlobError) throw error;
     throw new SongBlobError(400, "Không đọc được nội dung MP3 hoặc MP4 trên Blob");
   } finally {
     if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
   }
+};
+
+export const analyzeStoredSongAudio = async (audioFile, owner) => {
+  if (typeof audioFile !== "string") throw new Error("Thiếu đường dẫn âm thanh");
+  if (audioFile.startsWith("https://")) {
+    const { duration, durationSeconds, peaks } = await readSongBlob(audioFile, "audio", String(owner));
+    return { duration, durationSeconds, peaks };
+  }
+
+  const match = /^\/uploads\/songs\/([\w-]+\.(?:mp3|mp4))$/i.exec(audioFile);
+  if (!match) throw new Error("Đường dẫn audio không được hỗ trợ");
+  const path = new URL(`../uploads/songs/${match[1]}`, import.meta.url);
+  try {
+    await access(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return analyzeSongAudio(new URL(`../public${audioFile}`, import.meta.url));
+  }
+  return analyzeSongAudio(path);
 };
 
 export class SongBlobError extends Error {

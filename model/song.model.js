@@ -25,6 +25,11 @@ const songSchema = new mongoose.Schema(
       trim: true,
       maxlength: 100,
     },
+    albumId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Album",
+      index: true,
+    },
     genre: {
       type: String,
       default: "",
@@ -57,6 +62,8 @@ const songSchema = new mongoose.Schema(
         message: "Thời lượng phải theo định dạng mm:ss hoặc hh:mm:ss",
       },
     },
+    durationSeconds: { type: Number, min: 0, default: null },
+    peaks: { type: [Number], default: [] },
     format: {
       type: String,
       required: [true, "Vui lòng nhập định dạng tệp âm thanh!"],
