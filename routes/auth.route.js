@@ -14,11 +14,14 @@ import {
   resetPassword,
 } from "../controller/auth.controller.js";
 import authenticate from "../middlewares/auth.middleware.js";
+import { finishGoogleLogin, startGoogleLogin } from "../controller/google-auth.controller.js";
 
 const router = express.Router();
 
 router.post("/register", register);
 router.post("/login", login);
+router.get("/google", startGoogleLogin);
+router.get("/google/callback", finishGoogleLogin);
 router.post("/logout", logout);
 router.post("/change-password", authenticate, changePassword);
 router.post("/change-email", authenticate, changeEmail);

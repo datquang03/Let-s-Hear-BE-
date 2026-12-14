@@ -21,7 +21,9 @@ app.use(helmet());
 app.use(cors({ origin: CLIENT_URL, credentials: true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(morgan("dev"));
+app.use(morgan("dev", {
+  skip: (req) => /^\/api\/auth\/google\/callback\/?(?:\?|$)/i.test(req.originalUrl),
+}));
 app.use("/api", async (_req, res, next) => {
   try {
     await connectDB();

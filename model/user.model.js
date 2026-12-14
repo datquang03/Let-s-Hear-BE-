@@ -13,7 +13,7 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: [true, "Vui lòng nhập email!"],
-      match: /^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$/,
+      match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
       unique: [true, "Đã tồn tại email này, vui lòng chọn email khác!"],
       lowercase: true,
       trim: true,
@@ -27,7 +27,7 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, "Vui lòng nhập mật khẩu!"],
+      required: [function () { return !this.googleSubject; }, "Vui lòng nhập mật khẩu!"],
       match: [
         /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
         "Mật khẩu cần ít nhất 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt (@$!%*?&).",
@@ -35,6 +35,7 @@ const userSchema = new mongoose.Schema(
       select: false,
     },
     isEmailVerified: { type: Boolean, default: true },
+    googleSubject: { type: String, select: false },
     emailVerificationTokenHash: { type: String, select: false },
     emailVerificationExpiresAt: { type: Date, select: false },
     emailVerificationSentAt: { type: Date, select: false },
@@ -53,6 +54,8 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+userSchema.index({ googleSubject: 1 }, { unique: true, sparse: true });
 
 const User = mongoose.model("User", userSchema);
 

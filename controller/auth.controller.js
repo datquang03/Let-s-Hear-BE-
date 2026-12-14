@@ -1,6 +1,6 @@
 import User from "../model/user.model.js";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+import { sessionCookieOptions, setSessionCookie } from "../service/auth-session.service.js";
 import {
   createHash,
   createHmac,
@@ -250,14 +250,6 @@ const sendEmailVerificationResult = (res, status, title, message) => {
       </body>
     </html>`);
 };
-
-const cookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax",
-};
-const DEFAULT_COOKIE_AGE_MS = 24 * 60 * 60 * 1000;
-const REMEMBER_COOKIE_AGE_MS = 30 * DEFAULT_COOKIE_AGE_MS;
 
 export const register = async (req, res) => {
   try {
@@ -582,7 +574,7 @@ export const login = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
     }
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    const isPasswordValid = user.password && await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
       return res.status(401).json({ message: "Mật khẩu không chính xác" });
     }
@@ -591,23 +583,10 @@ export const login = async (req, res) => {
         message: "Vui lòng xác minh email trước khi đăng nhập",
       });
     }
-    const persistentSession = remember === true;
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-      expiresIn: persistentSession
-        ? REMEMBER_COOKIE_AGE_MS / 1000
-        : process.env.JWT_EXPIRES_IN || "1d",
-    });
-    const sessionCookie = { ...cookieOptions };
-    if (persistentSession) {
-      sessionCookie.maxAge = REMEMBER_COOKIE_AGE_MS;
-    } else if (remember === undefined) {
-      sessionCookie.maxAge = DEFAULT_COOKIE_AGE_MS;
-    }
     if (!user.isActive) {
       return res.status(403).json({ message: "Tài khoản của bạn đã bị khóa" });
     }
-    res
-      .cookie("token", token, sessionCookie)
+    setSessionCookie(res, user._id, remember)
       .status(200)
       .json({ message: "Đăng nhập thành công" });
     //check if the user is active
@@ -624,7 +603,7 @@ export const login = async (req, res) => {
 };
 export const logout = async (req, res) => {
   try {
-    res.clearCookie("token", cookieOptions);
+    res.clearCookie("token", sessionCookieOptions());
     res.status(200).json({ message: "Đăng xuất thành công" });
   } catch (error) {
     const message =
@@ -830,7 +809,7 @@ export const changePassword = async (req, res) => {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
     }
 
-    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    const isMatch = user.password && await bcrypt.compare(currentPassword, user.password);
     if (!isMatch) {
       return res.status(400).json({ message: "Mật khẩu hiện tại không đúng" });
     }

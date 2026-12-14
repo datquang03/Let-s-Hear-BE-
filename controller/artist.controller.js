@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
-import Artist from "../model/artist.model.js";
+import Artist, { ARTIST_PROFILE_TEXT } from "../model/artist.model.js";
+import ListeningHistory from "../model/listeningHistory.model.js";
+import Song from "../model/song.model.js";
 import {
   ArtistAvatarError,
   removeArtistAvatar,
@@ -7,11 +9,34 @@ import {
 } from "../service/artist-avatar.service.js";
 
 const activeArtist = { isDeleted: { $ne: true } };
-const artistFields = "name avatar createdAt updatedAt";
+const artistFields = "name avatar realName nationality hometown birthDate biography createdAt updatedAt";
 
-const artistData = ({ _id, name, avatar, createdAt, updatedAt }) => ({
-  _id, name, avatar, createdAt, updatedAt,
+const artistData = (artist) => ({
+  _id: artist._id,
+  ...Object.fromEntries(artistFields.split(" ").map((field) => [field, artist[field] ?? null])),
 });
+
+const getPopularSongs = (artist) => Song.aggregate([
+  { $match: { artistId: artist._id, isDeleted: { $ne: true } } },
+  {
+    $lookup: {
+      from: ListeningHistory.collection.name,
+      localField: "_id",
+      foreignField: "song",
+      pipeline: [{ $count: "total" }],
+      as: "listens",
+    },
+  },
+  { $unwind: "$listens" },
+  { $sort: { "listens.total": -1, _id: 1 } },
+  { $limit: 10 },
+  { $set: { totalListens: "$listens.total" } },
+  { $project: { isDeleted: 0, deleteAt: 0, listens: 0 } },
+]).then((songs) => songs.map((song) => ({
+  ...song,
+  artist: artist.name,
+  artistDetails: { _id: artist._id, name: artist.name, avatar: artist.avatar },
+})));
 
 export const validateArtistId = (req, res, next) => {
   if (!mongoose.isObjectIdOrHexString(req.params.id)) {
@@ -23,14 +48,15 @@ export const validateArtistId = (req, res, next) => {
 export const listArtists = async (_req, res) => {
   const data = await Artist.find(activeArtist).select(artistFields)
     .collation({ locale: "vi", strength: 2 }).sort({ name: 1, _id: 1 }).lean();
-  return res.json({ data });
+  return res.json({ data: data.map(artistData) });
 };
 
 export const getArtist = async (req, res) => {
   const data = await Artist.findOne({ _id: req.params.id, ...activeArtist })
     .select(artistFields).lean();
   if (!data) return res.status(404).json({ message: "Nghệ sĩ không tồn tại" });
-  return res.json({ data });
+  const popularSongs = await getPopularSongs(data);
+  return res.json({ data: { ...artistData(data), popularSongs } });
 };
 
 const saveArtist = (create) => async (req, res) => {
@@ -42,6 +68,27 @@ const saveArtist = (create) => async (req, res) => {
       return res.status(400).json({ message: "Tên nghệ sĩ phải có từ 1 đến 100 ký tự" });
     }
     updates.name = name.trim();
+  }
+  for (const [field, maxLength] of Object.entries(ARTIST_PROFILE_TEXT)) {
+    const value = req.body?.[field];
+    if (value === undefined) continue;
+    if (value !== null && (typeof value !== "string" || value.length > maxLength)) {
+      return res.status(400).json({ message: `${field} phải là văn bản, tối đa ${maxLength} ký tự` });
+    }
+    updates[field] = value?.replace(/\r\n?/g, "\n").trim() || null;
+  }
+  const birthDate = req.body?.birthDate;
+  if (birthDate !== undefined) {
+    if (birthDate === null || birthDate === "") {
+      updates.birthDate = null;
+    } else {
+      const validFormat = typeof birthDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(birthDate);
+      const date = validFormat ? new Date(`${birthDate}T00:00:00.000Z`) : null;
+      if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== birthDate) {
+        return res.status(400).json({ message: "Ngày sinh phải là ngày hợp lệ theo định dạng YYYY-MM-DD" });
+      }
+      updates.birthDate = birthDate;
+    }
   }
   if (req.file) updates.avatar = await storeArtistAvatar(req.file);
   else if (avatar === null || avatar === "") updates.avatar = null;
