@@ -1,12 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import multer from "multer";
 
-const avatarDirectory = fileURLToPath(
-  new URL("../uploads/avatars/", import.meta.url),
-);
-const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
+export const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
 export const IMAGE_EXTENSIONS = {
   "image/gif": ".gif",
   "image/jpeg": ".jpg",
@@ -49,18 +43,6 @@ const createAvatarUpload = (storage) => {
   return uploadAvatar;
 };
 
-const avatarDiskStorage = multer.diskStorage({
-  destination: (_req, _file, callback) => {
-    mkdir(avatarDirectory, { recursive: true }).then(
-      () => callback(null, avatarDirectory),
-      (error) => callback(error),
-    );
-  },
-  filename: (_req, file, callback) => {
-    const extension = IMAGE_EXTENSIONS[file.mimetype];
-    callback(null, `${randomUUID()}${extension}`);
-  },
-});
-
-export const uploadArtistAvatar = createAvatarUpload(multer.memoryStorage());
-export default createAvatarUpload(avatarDiskStorage);
+const uploadAvatar = createAvatarUpload(multer.memoryStorage());
+export { uploadAvatar as uploadArtistAvatar };
+export default uploadAvatar;
