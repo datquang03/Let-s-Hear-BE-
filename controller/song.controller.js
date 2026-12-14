@@ -6,7 +6,7 @@ import ListeningHistory from "../model/listeningHistory.model.js";
 import Favorite from "../model/favorite.model.js";
 import Artist from "../model/artist.model.js";
 import Album, { ACTIVE_ALBUM_FILTER } from "../model/album.model.js";
-import Song from "../model/song.model.js";
+import Song, { MAX_DESCRIPTION_LENGTH, MAX_LYRICS_LENGTH } from "../model/song.model.js";
 import { analyzeStoredSongAudio, readSongBlob, SongBlobError } from "../service/song-blob.service.js";
 import { analyzeSongAudio } from "../service/song-waveform.service.js";
 
@@ -185,6 +185,8 @@ const withArtist = (song, artist) => ({
   ...song,
   peaks: song.peaks ?? [],
   durationSeconds: song.durationSeconds ?? null,
+  lyrics: song.lyrics ?? null,
+  description: song.description ?? null,
   artist: artist?.name ?? song.artist,
   artistDetails: artist
     ? { _id: artist._id, name: artist.name, avatar: artist.avatar }
@@ -309,6 +311,8 @@ const normalizeSongPayload = (body = {}, isCreate) => {
     "format",
     "fileSize",
     "releaseDate",
+    "lyrics",
+    "description",
   ];
   const payload = {};
   const errors = [];
@@ -383,6 +387,19 @@ const normalizeSongPayload = (body = {}, isCreate) => {
   if (payload.fileSize !== undefined) {
     if (!Number.isSafeInteger(payload.fileSize) || payload.fileSize < 0) {
       errors.push("Dung lượng tệp phải là số nguyên không âm tính theo byte");
+    }
+  }
+
+  for (const [field, label, maxLength] of [
+    ["lyrics", "Lời bài hát", MAX_LYRICS_LENGTH],
+    ["description", "Mô tả bài hát", MAX_DESCRIPTION_LENGTH],
+  ]) {
+    const value = payload[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || value.length > maxLength) {
+      errors.push(`${label} phải là văn bản, tối đa ${maxLength} ký tự`);
+    } else {
+      payload[field] = value.replace(/\r\n?/g, "\n").trim() || null;
     }
   }
 

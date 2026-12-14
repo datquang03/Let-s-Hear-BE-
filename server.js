@@ -10,6 +10,7 @@ import albumRoutes from "./routes/album.route.js";
 import artistRoutes from "./routes/artist.route.js";
 import songRoutes from "./routes/song.route.js";
 import userRoutes from "./routes/user.route.js";
+import adminRoutes from "./routes/admin.route.js";
 dotenv.config();
 
 const app = express();
@@ -43,6 +44,7 @@ app.use("/api/albums", albumRoutes);
 app.use("/api/artists", artistRoutes);
 app.use("/api/songs", songRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/admin", adminRoutes);
 app.get("/", (req, res) => {
   res.json({
     message: "Music Platform API is running!",

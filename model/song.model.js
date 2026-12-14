@@ -1,5 +1,8 @@
 import mongoose from "mongoose";
 
+export const MAX_LYRICS_LENGTH = 20_000;
+export const MAX_DESCRIPTION_LENGTH = 2_000;
+
 const songSchema = new mongoose.Schema(
   {
     title: {
@@ -64,6 +67,8 @@ const songSchema = new mongoose.Schema(
     },
     durationSeconds: { type: Number, min: 0, default: null },
     peaks: { type: [Number], default: [] },
+    lyrics: { type: String, default: null, maxlength: MAX_LYRICS_LENGTH },
+    description: { type: String, default: null, maxlength: MAX_DESCRIPTION_LENGTH },
     format: {
       type: String,
       required: [true, "Vui lòng nhập định dạng tệp âm thanh!"],

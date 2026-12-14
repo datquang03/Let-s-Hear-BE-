@@ -44,6 +44,7 @@ listeningHistorySchema.index(
 listeningHistorySchema.index({ song: 1, listenedAt: -1 });
 listeningHistorySchema.index({ user: 1, song: 1, listenedAt: -1 });
 listeningHistorySchema.index({ user: 1, listenedAt: -1, _id: -1 });
+listeningHistorySchema.index({ listenedAt: -1 });
 
 const ListeningHistory = mongoose.model(
   "ListeningHistory",

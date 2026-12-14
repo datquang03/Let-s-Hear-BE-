@@ -7,31 +7,14 @@ const avatarDirectory = fileURLToPath(
   new URL("../uploads/avatars/", import.meta.url),
 );
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
-const IMAGE_EXTENSIONS = {
+export const IMAGE_EXTENSIONS = {
   "image/gif": ".gif",
   "image/jpeg": ".jpg",
   "image/png": ".png",
   "image/webp": ".webp",
 };
 
-export const artistAvatarDirectory = fileURLToPath(
-  new URL("../uploads/artist-avatars/", import.meta.url),
-);
-
-const createAvatarUpload = (directory) => {
-  const storage = multer.diskStorage({
-    destination: (_req, _file, callback) => {
-      mkdir(directory, { recursive: true }).then(
-        () => callback(null, directory),
-        (error) => callback(error),
-      );
-    },
-    filename: (_req, file, callback) => {
-      const extension = IMAGE_EXTENSIONS[file.mimetype];
-      callback(null, `${randomUUID()}${extension}`);
-    },
-  });
-
+const createAvatarUpload = (storage) => {
   const upload = multer({
     storage,
     limits: { fileSize: MAX_AVATAR_SIZE, files: 1 },
@@ -66,5 +49,18 @@ const createAvatarUpload = (directory) => {
   return uploadAvatar;
 };
 
-export const uploadArtistAvatar = createAvatarUpload(artistAvatarDirectory);
-export default createAvatarUpload(avatarDirectory);
+const avatarDiskStorage = multer.diskStorage({
+  destination: (_req, _file, callback) => {
+    mkdir(avatarDirectory, { recursive: true }).then(
+      () => callback(null, avatarDirectory),
+      (error) => callback(error),
+    );
+  },
+  filename: (_req, file, callback) => {
+    const extension = IMAGE_EXTENSIONS[file.mimetype];
+    callback(null, `${randomUUID()}${extension}`);
+  },
+});
+
+export const uploadArtistAvatar = createAvatarUpload(multer.memoryStorage());
+export default createAvatarUpload(avatarDiskStorage);
