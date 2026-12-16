@@ -1,43 +1,60 @@
-const sendMail = async (mail) => {
-  const provider = process.env.EMAIL_PROVIDER || "resend";
-  if (provider !== "resend") {
-    throw new Error("EMAIL_PROVIDER phải được đặt là resend");
+import nodemailer from "nodemailer";
+
+let transporter;
+
+const getTransporter = () => {
+  if (transporter) {
+    return transporter;
   }
 
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL;
-  if (!apiKey || !from) {
-    throw new Error("Cần cấu hình RESEND_API_KEY và RESEND_FROM_EMAIL");
+  const host = process.env.SMTP_HOST;
+  const user = process.env.SMTP_USER;
+  const password = process.env.SMTP_PASS;
+  const port = Number(process.env.SMTP_PORT || 587);
+
+  if (!host || !user || !password) {
+    throw new Error("Cần cấu hình SMTP_HOST, SMTP_USER và SMTP_PASS");
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("SMTP_PORT phải là một cổng hợp lệ");
   }
 
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from,
-      to: [mail.to],
-      subject: mail.subject,
-      ...(mail.text ? { text: mail.text } : {}),
-      ...(mail.html ? { html: mail.html } : {}),
-    }),
-    signal: AbortSignal.timeout(10000),
+  const secureSetting = process.env.SMTP_SECURE;
+  let secure = port === 465;
+  if (secureSetting === "true") {
+    secure = true;
+  } else if (secureSetting === "false") {
+    secure = false;
+  } else if (secureSetting) {
+    throw new Error("SMTP_SECURE phải là true hoặc false");
+  }
+
+  transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass: password },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 10000,
   });
-  const result = await response.json().catch(() => ({}));
 
-  if (!response.ok) {
-    const detail =
-      typeof result.message === "string"
-        ? result.message
-        : typeof result.name === "string"
-          ? result.name
-          : "Resend rejected the email request";
-    throw new Error(`Resend API error (${response.status}): ${detail}`);
+  return transporter;
+};
+
+const sendMail = async (mail) => {
+  const from = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER;
+  if (!from) {
+    throw new Error("Cần cấu hình SMTP_FROM_EMAIL hoặc SMTP_USER");
   }
 
-  return result;
+  return getTransporter().sendMail({
+    from,
+    to: mail.to,
+    subject: mail.subject,
+    ...(mail.text ? { text: mail.text } : {}),
+    ...(mail.html ? { html: mail.html } : {}),
+  });
 };
 
 const escapeHtml = (value) =>

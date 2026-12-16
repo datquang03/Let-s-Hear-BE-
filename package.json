@@ -25,7 +25,8 @@
     "mongoose": "^9.12.2",
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
-    "music-metadata": "^12.5.0"
+    "music-metadata": "^12.5.0",
+    "nodemailer": "^10.6.7"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
