@@ -26,6 +26,7 @@ router.post("/logout", logout);
 router.post("/change-password", authenticate, changePassword);
 router.post("/change-email", authenticate, changeEmail);
 router.get("/me", authenticate, getCurrentUser);
+router.post("/heartbeat", authenticate, (_req, res) => res.json({ data: { isOnline: true } }));
 router.get("/verify-email", verifyEmail);
 router.post("/resend-verification", resendEmailVerification);
 router.post("/forgot-password", forgotPassword);

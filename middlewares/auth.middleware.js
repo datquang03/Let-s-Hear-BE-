@@ -1,4 +1,4 @@
-import jwt from "jsonwebtoken";
+import { readSession, touchPresence } from "../service/auth-session.service.js";
 import User from "../model/user.model.js";
 
 const unauthorized = (res) =>
@@ -10,31 +10,11 @@ const forbidden = (res) =>
     .json({ message: "Bạn không có quyền truy cập chức năng này" });
 
 const authenticate = async (req, res, next) => {
-  const tokenCookie = req.headers.cookie
-    ?.split(";")
-    .map((cookie) => cookie.trim())
-    .find((cookie) => cookie.startsWith("token="));
-  const token = tokenCookie?.slice("token=".length);
-
-  if (!token) {
-    return unauthorized(res);
-  }
-
-  let payload;
-  try {
-    payload = jwt.verify(token, process.env.JWT_SECRET);
-  } catch {
-    return res
-      .status(401)
-      .json({ message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn" });
-  }
-
-  if (typeof payload !== "object" || typeof payload.id !== "string") {
-    return unauthorized(res);
-  }
+  const payload = readSession(req);
+  if (!payload) return unauthorized(res);
 
   try {
-    const user = await User.findById(payload.id).select("role isActive");
+    const user = await User.findById(payload.id).select("role isActive +presence");
     if (!user) {
       return unauthorized(res);
     }
@@ -42,7 +22,12 @@ const authenticate = async (req, res, next) => {
       return res.status(403).json({ message: "Tài khoản của bạn đã bị khóa" });
     }
 
+    const current = user.presence?.find(entry => entry.key === payload.key);
+    if (!current || current.until.getTime() <= Date.now() + 90_000) {
+      await touchPresence(payload);
+    }
     req.user = { id: String(user._id), role: user.role };
+    req.sessionKey = payload.key;
     return next();
   } catch (error) {
     console.error("Không thể xác thực tài khoản:", error);

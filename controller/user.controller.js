@@ -1,4 +1,5 @@
-import User from "../model/user.model.js";
+import mongoose from "mongoose";
+import User, { publicUser } from "../model/user.model.js";
 import {
   createUserAvatarToken,
   readUserAvatar,
@@ -21,7 +22,7 @@ export const getUserAvatarUploadToken = async (req, res, next) => {
 
 export const getAllUsers = async (req, res) => {
   try {
-    const users = await User.find().select("-password");
+    const users = await User.find().select("+presence");
     res.status(200).json({ data: users });
   } catch (error) {
     res.status(500).json({
@@ -34,15 +35,23 @@ export const getAllUsers = async (req, res) => {
 export const getUserById = async (req, res) => {
   try {
     const userId = req.params.id;
-    const user = await User.findById(userId).select("-password");
+    res.set("Cache-Control", "private, no-store");
+    if (!mongoose.isObjectIdOrHexString(userId)) {
+      return res.status(400).json({ message: "ID người dùng không hợp lệ" });
+    }
+    const canViewAccount = req.user.id === userId.toLowerCase() || req.user.role === "admin";
+    const user = canViewAccount
+      ? await User.findById(userId).select("+presence")
+      : await User.findOne({ _id: userId, isActive: true })
+          .select("username avatar role createdAt isActive +presence").lean();
     if (!user) {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
     }
-    res.status(200).json({ data: user });
+    const data = canViewAccount ? user : { ...publicUser(user), createdAt: user.createdAt };
+    res.status(200).json({ data });
   } catch (error) {
     res.status(500).json({
       message: "Không thể lấy thông tin người dùng",
-      error: error.message || "Đã xảy ra lỗi khi lấy thông tin người dùng",
     });
   }
 };
@@ -78,7 +87,7 @@ export const updateUser = async (req, res) => {
       userId,
       { $set: updates },
       { new: true, runValidators: true },
-    ).select("-password");
+    ).select("+presence");
     if (!user) {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
     }
@@ -100,7 +109,7 @@ export const updateUserStatus = async (req, res) => {
       userId,
       { isActive },
       { new: true },
-    ).select("-password");
+    ).select("+presence");
     if (!user) {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
     }

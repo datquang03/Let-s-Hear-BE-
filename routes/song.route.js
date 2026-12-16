@@ -1,4 +1,8 @@
 import express from "express";
+import comments from "./comment.route.js";
+import { chart, moods, recommend } from "../service/discovery.service.js";
+import Song from "../model/song.model.js";
+import { check, errors, paging } from "./social-utils.js";
 import {
   addSongToFavorites,
   createSong,
@@ -28,6 +32,20 @@ import { createSongUploadToken, songBlobEnabled } from "../service/song-blob.ser
 const router = express.Router();
 
 router.get("/", getAllSongs);
+router.get("/labels", async (_req, res) => {
+  const tags = await Song.distinct("tags", { isDeleted: { $ne: true } });
+  res.json({ data: { moods, tags: tags.sort() } });
+}, errors);
+router.get("/trending", async (req, res) => {
+  const { period = "7d", genre = "" } = req.query;
+  check(["24h", "7d", "30d"].includes(period) && typeof genre === "string" && genre.length <= 50);
+  const days = { "24h": 1, "7d": 7, "30d": 30 }[period];
+  res.json({ period, data: await chart(days, genre.trim(), paging(req).limit) });
+}, errors);
+router.get("/me/recommendations", authenticate, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.json({ data: await recommend(req.user.id, paging(req).limit) });
+}, errors);
 router.get("/upload-mode", authenticate, isAdmin, (_req, res) =>
   res.json({ data: { blob: songBlobEnabled(), vercel: process.env.VERCEL === "1" } }),
 );
@@ -49,6 +67,7 @@ router.post("/:id/favorite", authenticate, addSongToFavorites);
 router.delete("/:id/favorite", authenticate, removeSongFromFavorites);
 router.post("/:id/listens", authenticate, recordSongListen);
 router.get("/:id/listens", authenticate, getSongListenStats);
+router.use("/:id/comments", comments);
 router.get("/:id", getSongById);
 router.put("/:id", authenticate, isAdmin, uploadSongAudio, updateSong);
 router.delete("/:id", authenticate, isAdmin, deleteSong);

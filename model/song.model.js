@@ -67,6 +67,8 @@ const songSchema = new mongoose.Schema(
     },
     durationSeconds: { type: Number, min: 0, default: null },
     peaks: { type: [Number], default: [] },
+    moods: { type: [String], default: [], index: true },
+    tags: { type: [String], default: [], index: true },
     lyrics: { type: String, default: null, maxlength: MAX_LYRICS_LENGTH },
     description: { type: String, default: null, maxlength: MAX_DESCRIPTION_LENGTH },
     format: {

@@ -1,3 +1,6 @@
+import { publicUser } from "../model/user.model.js";
+import Comment from "../model/comment.model.js";
+import { labels, recommend } from "../service/discovery.service.js";
 import mongoose from "mongoose";
 import { unlink } from "node:fs/promises";
 import { basename, resolve } from "node:path";
@@ -68,7 +71,7 @@ const removeStoredSongFile = (audioFile) =>
     audioFile,
     "/uploads/songs/",
     SONG_UPLOAD_DIRECTORY,
-    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.(mp3|mp4)$/i,
+    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.(mp3|aac|mp4)$/i,
     "tệp nhạc",
   );
 
@@ -87,7 +90,7 @@ const getUploadedAudioFields = async (file) => {
     waveform = await analyzeSongAudio(file.path);
   } catch {
     return {
-      error: "Không đọc được tệp nhạc; hãy tải lên tệp MP3 hoặc MP4 hợp lệ.",
+      error: "Không đọc được tệp nhạc. Hãy tải lên tệp MP3, AAC hoặc MP4 có âm thanh hợp lệ.",
     };
   }
 
@@ -246,6 +249,12 @@ const listSongs = async (req, res, filter, message) => {
 
   try {
     const query = { ...ACTIVE_SONG_FILTER, ...filter };
+    for (const [param, field] of [["mood", "moods"], ["tag", "tags"]]) {
+      if (req.query[param] === undefined) continue;
+      const values = labels(req.query[param], field);
+      if (!values?.length) return res.status(400).json({ message: "Bộ lọc không hợp lệ" });
+      query[field] = { $in: values };
+    }
     for (const field of ["artist", "album"]) {
       if (query[field] instanceof RegExp) {
         query.$and ??= [];
@@ -263,7 +272,7 @@ const listSongs = async (req, res, filter, message) => {
         .sort({ createdAt: -1, _id: -1 })
         .skip(pagination.skip)
         .limit(pagination.limit)
-        .populate({ path: "owner", select: "username role avatar" })
+        .populate({ path: "owner", select: "username role avatar isActive +presence", transform: publicUser })
         .lean(),
       Song.countDocuments(query),
     ]);
@@ -316,6 +325,12 @@ const normalizeSongPayload = (body = {}, isCreate) => {
   ];
   const payload = {};
   const errors = [];
+  for (const field of ["moods", "tags"]) {
+    if (body[field] === undefined) continue;
+    const values = labels(body[field], field);
+    if (values) payload[field] = values;
+    else errors.push(field + " không hợp lệ");
+  }
 
   for (const field of fields) {
     if (body[field] !== undefined) payload[field] = body[field];
@@ -556,7 +571,7 @@ export const getAllArtists = async (_req, res) => {
       ],
     })
       .sort({ createdAt: -1, _id: -1 })
-      .populate({ path: "owner", select: "username role avatar" })
+      .populate({ path: "owner", select: "username role avatar isActive +presence", transform: publicUser })
       .lean();
 
     const artistsByName = new Map();
@@ -595,13 +610,15 @@ export const getSongById = async (req, res) => {
       _id: songId,
       ...ACTIVE_SONG_FILTER,
     })
-      .populate({ path: "owner", select: "username role avatar" })
+      .populate({ path: "owner", select: "username role avatar isActive +presence", transform: publicUser })
       .lean();
     if (!song) {
       return res.status(404).json({ message: "Bài hát không tồn tại" });
     }
-    const [songWithCount] = await getListenCounts([song]);
-    return res.status(200).json({ data: songWithCount });
+    const [[songWithCount], commentCount] = await Promise.all([
+      getListenCounts([song]), Comment.countDocuments({ song: songId }),
+    ]);
+    return res.status(200).json({ data: { ...songWithCount, commentCount } });
   } catch (error) {
     return sendError(res, error, "Không thể lấy thông tin bài hát");
   }
@@ -1066,25 +1083,7 @@ export const getMyListeningInsights = async (req, res) => {
       },
     ]).collation({ locale: "vi", strength: 2 });
 
-    const preferredGenres = insights.topGenres.slice(0, 3).map(({ genre }) => genre);
-    const recommendedSongs = preferredGenres.length
-      ? await Song.aggregate([
-          { $match: { ...ACTIVE_SONG_FILTER, genre: { $in: preferredGenres } } },
-          { $sort: { createdAt: -1, _id: -1 } },
-          {
-            $lookup: {
-              from: ListeningHistory.collection.name,
-              localField: "_id",
-              foreignField: "song",
-              pipeline: [{ $match: { user: userId } }, { $limit: 1 }],
-              as: "userHistory",
-            },
-          },
-          { $match: { "userHistory.0": { $exists: false } } },
-          { $limit: cardLimit },
-          { $unset: "userHistory" },
-        ]).collation({ locale: "vi", strength: 2 })
-      : [];
+    const recommendedSongs = await recommend(userId, cardLimit);
 
     const songs = new Map();
     for (const { song } of [...insights.recentlyPlayed, ...insights.mostPlayed]) {

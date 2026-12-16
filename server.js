@@ -10,6 +10,8 @@ import albumRoutes from "./routes/album.route.js";
 import artistRoutes from "./routes/artist.route.js";
 import songRoutes from "./routes/song.route.js";
 import userRoutes from "./routes/user.route.js";
+import playlists from "./routes/playlist.route.js";
+import social from "./routes/social.route.js";
 import adminRoutes from "./routes/admin.route.js";
 dotenv.config();
 
@@ -44,6 +46,8 @@ app.use(
 app.use("/api/auth", authRoutes);
 app.use("/api/albums", albumRoutes);
 app.use("/api/artists", artistRoutes);
+app.use("/api/playlists", playlists);
+app.use("/api", social);
 app.use("/api/songs", songRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/admin", adminRoutes);

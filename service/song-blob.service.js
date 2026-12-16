@@ -12,7 +12,7 @@ const media = {
   audio: {
     directory: "songs",
     limit: 100 * 1024 ** 2,
-    types: { mp3: "audio/mpeg", mp4: "video/mp4" },
+    types: { mp3: "audio/mpeg", aac: "audio/aac", mp4: "video/mp4" },
   },
   cover: {
     directory: "covers",
@@ -91,7 +91,9 @@ export const readSongBlob = async (value, kind, userId) => {
     }
     const size = Number(response.headers.get("content-length"));
     const mimeType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-    if (!Number.isSafeInteger(size) || size < 1 || size > config.limit || mimeType !== config.types[format]) {
+    const validType = mimeType === config.types[format] ||
+      (format === "mp4" && mimeType === "audio/mp4");
+    if (!Number.isSafeInteger(size) || size < 1 || size > config.limit || !validType) {
       throw new SongBlobError(400, `${label} trên Blob có dung lượng hoặc định dạng không hợp lệ`);
     }
     if (kind === "cover") return { coverImage: url.href };
@@ -120,7 +122,7 @@ export const readSongBlob = async (value, kind, userId) => {
     }
   } catch (error) {
     if (error instanceof SongBlobError) throw error;
-    throw new SongBlobError(400, "Không đọc được nội dung MP3 hoặc MP4 trên Blob");
+    throw new SongBlobError(400, "Không đọc được nội dung MP3, AAC hoặc MP4 trên Blob");
   } finally {
     if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
   }
@@ -133,7 +135,7 @@ export const analyzeStoredSongAudio = async (audioFile, owner) => {
     return { duration, durationSeconds, peaks };
   }
 
-  const match = /^\/uploads\/songs\/([\w-]+\.(?:mp3|mp4))$/i.exec(audioFile);
+  const match = /^\/uploads\/songs\/([\w-]+\.(?:mp3|aac|mp4))$/i.exec(audioFile);
   if (!match) throw new Error("Đường dẫn audio không được hỗ trợ");
   const path = new URL(`../uploads/songs/${match[1]}`, import.meta.url);
   try {

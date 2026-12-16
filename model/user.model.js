@@ -51,9 +51,34 @@ const userSchema = new mongoose.Schema(
     },
     role: { type: String, enum: ["user", "admin"], default: "user" },
     isActive: { type: Boolean, default: true },
+    shareListening: { type: Boolean, default: false },
+    presence: {
+      type: [new mongoose.Schema({ key: String, until: Date }, { _id: false })],
+      select: false,
+      default: undefined,
+    },
   },
   { timestamps: true },
 );
+
+export function online(user) {
+  return user?.isActive !== false && !!user?.presence?.some(({ until }) => until > Date.now());
+}
+
+userSchema.virtual("isOnline").get(function () { return online(this); });
+userSchema.set("toJSON", {
+  transform(doc, result) {
+    result.isOnline = doc.isOnline;
+    delete result.presence;
+    return result;
+  },
+});
+
+export function publicUser(user) {
+  if (!user) return null;
+  const { _id, username, avatar, role } = user;
+  return { _id, username, avatar, role, isOnline: online(user) };
+}
 
 userSchema.index({ googleSubject: 1 }, { unique: true, sparse: true });
 

@@ -1,6 +1,7 @@
 import User from "../model/user.model.js";
+import { Playing } from "../model/social.model.js";
 import bcrypt from "bcryptjs";
-import { sessionCookieOptions, setSessionCookie } from "../service/auth-session.service.js";
+import { readSession, sessionCookieOptions, setSessionCookie } from "../service/auth-session.service.js";
 import {
   createHash,
   createHmac,
@@ -586,7 +587,7 @@ export const login = async (req, res) => {
     if (!user.isActive) {
       return res.status(403).json({ message: "Tài khoản của bạn đã bị khóa" });
     }
-    setSessionCookie(res, user._id, remember)
+    (await setSessionCookie(res, user._id, remember))
       .status(200)
       .json({ message: "Đăng nhập thành công" });
     //check if the user is active
@@ -604,6 +605,12 @@ export const login = async (req, res) => {
 export const logout = async (req, res) => {
   try {
     res.clearCookie("token", sessionCookieOptions());
+    const session = readSession(req);
+    if (session) {
+      await Playing.deleteOne({ user: session.id, session: session.key });
+      await User.updateOne({ _id: session.id }, { $pull: { presence: { key: session.key } } },
+        { timestamps: false });
+    }
     res.status(200).json({ message: "Đăng xuất thành công" });
   } catch (error) {
     const message =
@@ -837,7 +844,7 @@ export const changePassword = async (req, res) => {
 export const getCurrentUser = async (req, res) => {
   try {
     const userId = req.user.id;
-    const user = await User.findById(userId).select("-password");
+    const user = await User.findById(userId).select("+presence");
     if (!user) {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
     }

@@ -38,10 +38,11 @@ const playlistSchema = new mongoose.Schema(
         },
       },
     ],
-    isPublic: { type: Boolean, default: true },
+    isPublic: { type: Boolean, default: false },
   },
-  { timestamps: true },
+  { timestamps: true, optimisticConcurrency: true },
 );
 
+playlistSchema.index({ owner: 1, updatedAt: -1 });
 const Playlist = mongoose.model("Playlist", playlistSchema);
 export default Playlist;
