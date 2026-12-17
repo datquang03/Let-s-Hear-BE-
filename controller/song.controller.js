@@ -71,7 +71,7 @@ const removeStoredSongFile = (audioFile) =>
     audioFile,
     "/uploads/songs/",
     SONG_UPLOAD_DIRECTORY,
-    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.(mp3|aac|mp4)$/i,
+    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.(mp3|aac|m4a|mp4)$/i,
     "tệp nhạc",
   );
 
@@ -90,7 +90,7 @@ const getUploadedAudioFields = async (file) => {
     waveform = await analyzeSongAudio(file.path);
   } catch {
     return {
-      error: "Không đọc được tệp nhạc. Hãy tải lên tệp MP3, AAC hoặc MP4 có âm thanh hợp lệ.",
+      error: "Không đọc được tệp nhạc. Hãy tải lên tệp MP3, AAC, M4A hoặc MP4 có âm thanh hợp lệ.",
     };
   }
 

@@ -14,6 +14,7 @@ const MAX_COVER_SIZE = 5 * 1024 * 1024;
 const ACCEPTED_AUDIO = {
   ".aac": new Set(["audio/aac", "audio/x-aac", "audio/aacp", "audio/vnd.dlna.adts", "application/octet-stream"]),
   ".mp3": new Set(["audio/mpeg", "audio/mp3", "application/octet-stream"]),
+  ".m4a": new Set(["audio/mp4", "audio/x-m4a", "audio/m4a", "video/mp4", "application/mp4", "application/octet-stream"]),
   ".mp4": new Set([
     "audio/mp4",
     "video/mp4",
@@ -86,7 +87,7 @@ const upload = multer({
     if (!acceptedAudio && !acceptedCover) {
       callback(
         new Error(
-          "audioFile phải là MP3, AAC hoặc MP4. Ảnh bìa phải là JPG, PNG, WEBP hoặc GIF.",
+          "audioFile phải là MP3, AAC, M4A hoặc MP4. Ảnh bìa phải là JPG, PNG, WEBP hoặc GIF.",
         ),
       );
       return;

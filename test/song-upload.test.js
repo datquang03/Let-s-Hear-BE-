@@ -11,7 +11,7 @@ import upload from "../middlewares/song-upload.middleware.js";
 import { analyzeStoredSongAudio, readSongBlob } from "../service/song-blob.service.js";
 import { analyzeSongAudio } from "../service/song-waveform.service.js";
 
-test("multipart and Blob audio decode, including AAC and both MP4 MIME types", async t => {
+test("multipart and Blob audio decode for MP3, AAC, M4A and MP4", async t => {
   const dir = await mkdtemp(join(tmpdir(), "audio-test-"));
   t.after(() => rmdir(dir));
   const app = express().post("/", upload, async (req, res) => {
@@ -30,6 +30,7 @@ test("multipart and Blob audio decode, including AAC and both MP4 MIME types", a
   process.env.BLOB_READ_WRITE_TOKEN = "test-only";
   const request = globalThis.fetch;
   for (const [ext, type] of [["aac", "audio/aac"], ["mp4", "audio/mp4"],
+    ["m4a", "audio/mp4"], ["m4a", "audio/x-m4a"], ["m4a", "audio/m4a"],
     ["mp4", "video/mp4"], ["mp3", "audio/mpeg"]]) {
     const file = join(dir, "tone." + ext);
     execFileSync(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", file]);

@@ -36,7 +36,7 @@ const readPCM = async (path, inputFormat, channels, onChunk) => {
 export const analyzeSongAudio = async (path) => {
   if (path instanceof URL) path = fileURLToPath(path);
   const extension = extname(path).toLowerCase();
-  const inputFormat = { ".mp3": "mp3", ".aac": "aac", ".mp4": "mov" }[extension];
+  const inputFormat = { ".mp3": "mp3", ".aac": "aac", ".m4a": "mov", ".mp4": "mov" }[extension];
   if (!inputFormat) throw new Error("Định dạng âm thanh không được hỗ trợ");
   const { format } = await parseFile(path);
   const channels = format.numberOfChannels;
