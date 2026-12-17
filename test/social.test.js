@@ -12,6 +12,7 @@ import playlists from "../routes/playlist.route.js";
 import social from "../routes/social.route.js";
 import History from "../model/listeningHistory.model.js";
 import Favorite from "../model/favorite.model.js";
+import { recommend } from "../service/discovery.service.js";
 import User, { online } from "../model/user.model.js";
 import Song from "../model/song.model.js";
 
@@ -56,7 +57,47 @@ test("sessions, comments, replies and reactions", async t => {
   const { insertedId } = await Song.collection.insertOne({ owner: insertedIds[0] });
   const second = await Song.collection.insertOne({ owner: insertedIds[1] });
   const song = "/songs/" + insertedId;
+  await t.test("new listeners get a genre or album mix, even with incomplete metadata", async () => {
+    const path = "/songs/me/recommendations";
+    const ids = [insertedId, second.insertedId];
+    const albumId = new mongoose.Types.ObjectId();
+    const unclassified = await Song.collection.insertOne({ title: "Unknown" });
+    const deleted = await Song.collection.insertOne({ isDeleted: true, genre: "Hidden" });
+    const all = (await call(path, "GET", b)).data;
+    assert.equal(new Set(all.map(s => s._id)).size, 3);
+    assert.ok(!all.some(s => s._id === String(deleted.insertedId)));
+    for (const fields of [{ genre: "Jazz" }, { albumId }, { album: "Night" }]) {
+      await Song.collection.updateMany({ _id: { $in: ids } }, { $set: fields });
+      const mix = (await call(path + "?limit=2", "GET", b)).data;
+      assert.deepEqual(mix.map(s => s._id).sort(), ids.map(String).sort());
+      await Song.collection.updateMany({ _id: { $in: ids } }, { $unset: { genre: "", album: "", albumId: "" } });
+    }
+    await Song.deleteMany({ _id: { $in: [unclassified.insertedId, deleted.insertedId] } });
+    assert.equal(await History.countDocuments(), 0);
+  });
   const profilePath = "/users/" + insertedIds[0] + "/now-playing";
+  const favoritesPath = "/users/" + insertedIds[0] + "/favorites";
+  await t.test("favorites require consent and can be hidden without losing likes", async () => {
+    const privacy = "/me/favorites-privacy";
+    await call(favoritesPath, "GET", b, undefined, 404);
+    await call(privacy, "PATCH", "", { shareFavorites: true }, 401);
+    await call(privacy, "PATCH", a, { shareFavorites: "true" }, 400);
+    await call(privacy, "PATCH", a, { shareFavorites: true });
+    assert.equal((await call("/auth/me", "GET", a)).data.shareFavorites, true);
+    await call(favoritesPath, "GET", "", undefined, 401);
+    assert.equal((await call(favoritesPath, "GET", b)).pagination.total, 0);
+    await Favorite.create({ user: insertedIds[0], song: insertedId });
+    const hidden = await Song.collection.insertOne({ isDeleted: true });
+    await Favorite.create({ user: insertedIds[0], song: hidden.insertedId });
+    const shared = await call(favoritesPath + "?limit=1", "GET", b);
+    assert.equal(shared.pagination.total, 1);
+    assert.equal(shared.data[0]._id, String(insertedId));
+    assert.equal((await call("/songs/me/favorites", "GET", b)).pagination.total, 0);
+    await call(privacy, "PATCH", a, { shareFavorites: false });
+    await call(favoritesPath, "GET", b, undefined, 404);
+    assert.equal((await call("/songs/me/favorites", "GET", a)).pagination.total, 1);
+    await call(privacy, "PATCH", a, { shareFavorites: true });
+  });
   const playing = { songId: insertedId, position: 12 };
   await call("/me/now-playing", "PUT", a, playing, 403);
   await call("/me/listening-privacy", "PATCH", a, { shareListening: true });
@@ -162,6 +203,7 @@ test("sessions, comments, replies and reactions", async t => {
   await call("/auth/logout", "POST", other);
   assert.equal((await call(base)).data[0].author.isOnline, false);
   await User.updateOne({ _id: insertedIds[0] }, { isActive: false });
+  await call(favoritesPath, "GET", b, undefined, 404);
   await call(profile, "GET", b, undefined, 404);
   await User.updateOne({ _id: insertedIds[1] }, { role: "admin" });
   assert.equal((await call(profile, "GET", b)).data.isActive, false);
@@ -187,7 +229,15 @@ test("sessions, comments, replies and reactions", async t => {
   assert.equal((await call("/songs/trending?period=24h")).data[0].listeners, 1);
   assert.equal((await call("/songs?mood=chill&tag=Coffee")).data.length, 2);
   assert.equal((await call("/songs/me/recommendations", "GET", b)).data[0]._id, String(second.insertedId));
-  assert.equal((await call("/songs/me/listening-insights", "GET", b)).data.recommendedSongs.length, 1);
+  const insights = (await call("/songs/me/listening-insights", "GET", b)).data;
+  assert.equal(insights.recommendedSongs.length, 1);
+  assert.ok(insights.topGenres.some(row => row.genre === "Jazz" && row.userListens === 1));
+  await Favorite.create({ user: insertedIds[1], song: second.insertedId });
+  const repeats = (await call("/songs/me/recommendations", "GET", b)).data;
+  assert.equal(repeats.length, 3);
+  assert.equal(repeats[0].genre, "Jazz");
   await Song.updateOne({ _id: insertedId }, { isDeleted: true });
   await call(base, "GET", "", undefined, 404);
+  await Song.updateMany({}, { isDeleted: true });
+  assert.deepEqual(await recommend(insertedIds[1], 10), []);
 });

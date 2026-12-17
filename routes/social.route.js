@@ -3,6 +3,7 @@ import authenticate, { isAdmin } from "../middlewares/auth.middleware.js";
 import { Notification, Report, Playing } from "../model/social.model.js";
 import User from "../model/user.model.js";
 import Song from "../model/song.model.js";
+import { listFavorites } from "../controller/song.controller.js";
 import { check, id, list, errors } from "./social-utils.js";
 
 const router = Router();
@@ -44,6 +45,22 @@ router.patch("/admin/comment-reports/:rid", authenticate, isAdmin, async (req, r
     { returnDocument: "after" });
   check(data, "Không tìm thấy báo cáo", 404);
   res.json({ data });
+});
+
+router.patch("/me/favorites-privacy", noCache, authenticate, async (req, res) => {
+  const shareFavorites = req.body?.shareFavorites;
+  check(typeof shareFavorites === "boolean", "shareFavorites phải là true hoặc false");
+  await User.updateOne({ _id: req.user.id }, { $set: { shareFavorites } });
+  res.json({ data: { shareFavorites } });
+});
+
+router.get("/users/:uid/favorites", noCache, authenticate, async (req, res) => {
+  const userId = id(req.params.uid);
+  if (!userId.equals(req.user.id)) {
+    const shared = await User.exists({ _id: userId, isActive: true, shareFavorites: true });
+    check(shared, "Danh sách yêu thích không được chia sẻ", 404);
+  }
+  return listFavorites(req, res, userId);
 });
 
 router.patch("/me/listening-privacy", authenticate, async (req, res) => {

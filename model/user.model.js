@@ -52,6 +52,7 @@ const userSchema = new mongoose.Schema(
     role: { type: String, enum: ["user", "admin"], default: "user" },
     isActive: { type: Boolean, default: true },
     shareListening: { type: Boolean, default: false },
+    shareFavorites: { type: Boolean, default: false },
     presence: {
       type: [new mongoose.Schema({ key: String, until: Date }, { _id: false })],
       select: false,

@@ -551,15 +551,18 @@ export const removeSongFromFavorites = async (req, res) => {
   }
 };
 
-export const getMyFavorites = async (req, res) => {
+export const getMyFavorites = (req, res) => listFavorites(req, res, req.user.id);
+
+export async function listFavorites(req, res, userId) {
+  res.set("Cache-Control", "private, no-store");
   const message = "Không thể lấy danh sách bài hát yêu thích";
   try {
-    const songIds = await Favorite.distinct("song", { user: req.user.id });
+    const songIds = await Favorite.distinct("song", { user: userId });
     return listSongs(req, res, { _id: { $in: songIds } }, message);
   } catch (error) {
     return sendError(res, error, message);
   }
-};
+}
 
 export const getAllArtists = async (_req, res) => {
   try {

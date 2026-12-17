@@ -57,11 +57,37 @@ function attributes(track) {
   return pairs.map(([field, value, weight]) => [field + ":" + value.toLowerCase(), weight]);
 }
 
+async function starterMix(limit) {
+  // Sample a distinct group so a large album doesn't crowd out smaller ones.
+  const fields = Math.random() < 0.5 ? ["genre", "album"] : ["album", "genre"];
+  let tracks = [];
+  for (const field of fields) {
+    const group = field === "genre" ? "$genre" : { $ifNull: ["$albumId", "$album"] };
+    const [choice] = await Song.aggregate([
+      { $match: active },
+      { $group: { _id: group } },
+      { $match: { _id: { $nin: [null, "", "Chưa có tên album"] } } },
+      { $sample: { size: 1 } },
+    ]);
+    if (!choice) continue;
+    tracks = await Song.aggregate([
+      { $match: { ...active, $expr: { $eq: [group, { $literal: choice._id }] } } },
+      { $sample: { size: limit } },
+    ]);
+    if (tracks.length) break;
+  }
+  if (tracks.length === limit) return tracks;
+  const other = await Song.aggregate([
+    { $match: { ...active, _id: { $nin: tracks.map(track => track._id) } } },
+    { $sample: { size: limit - tracks.length } },
+  ]);
+  return tracks.concat(other);
+}
+
 export async function recommend(user, limit) {
-  const [history, favorites, trending] = await Promise.all([
+  const [history, favorites] = await Promise.all([
     History.find({ user }).sort({ listenedAt: -1 }).limit(200).select("song listenedAt").lean(),
     Favorite.find({ user }).sort({ _id: -1 }).limit(100).select("song").lean(),
-    chart(7, "", 50),
   ]);
   const weights = new Map();
   for (const row of history) {
@@ -72,11 +98,13 @@ export async function recommend(user, limit) {
   for (const row of favorites) weights.set(String(row.song), (weights.get(String(row.song)) || 0) + 5);
   const seeds = await Song.find({ ...active, _id: { $in: [...weights.keys()] } })
     .select("genre artist artistId tags moods").lean();
+  if (!seeds.length) return starterMix(limit);
   const profile = new Map();
   for (const song of seeds) {
     for (const [key] of attributes(song))
       profile.set(key, (profile.get(key) || 0) + weights.get(String(song._id)));
   }
+  const trending = await chart(7, "", 50);
   const boost = new Map(trending.map(r => [String(r.song._id), 3 / Math.sqrt(r.rank)]));
   const filters = [{ _id: { $in: [...boost.keys()] } }];
   for (const field of ["genre", "artist", "artistId", "tags", "moods"]) {
@@ -88,6 +116,10 @@ export async function recommend(user, limit) {
     .select("artist artistId genre tags moods createdAt").lean();
   const [matches, fresh] = await Promise.all([pool({ ...unseen, $or: filters }), pool(unseen)]);
   const candidates = new Map([...matches, ...fresh].map(s => [String(s._id), s]));
+  // A small catalog can be entirely covered by this user's history.
+  if (!candidates.size) {
+    for (const song of seeds) candidates.set(String(song._id), song);
+  }
   const score = s => attributes(s).reduce((sum, [key, weight]) =>
     sum + weight * Math.log1p(profile.get(key) || 0), boost.get(String(s._id)) || 0);
   const ranked = [...candidates.values()].map(song => ({ song, score: score(song) }))

@@ -68,6 +68,41 @@ Chỉ hiển thị nút sửa hồ sơ cá nhân khi ID trùng với tài khoả
 API trả 401 nếu chưa đăng nhập, 400 khi ID sai định dạng, 404 khi không tìm
 thấy hoặc khi người dùng thường xem tài khoản bị khóa.
 
+## Chia sẻ danh sách yêu thích
+
+Trong **Cài đặt → Quyền riêng tư** hoặc **Hồ sơ cá nhân**, bật **Chia sẻ danh sách
+yêu thích** rồi chọn **Sao chép liên kết danh sách**. Liên kết có dạng
+`/profile/:userId?tab=favorites`. Chủ tài khoản mở liên kết sẽ đến `/favorites`.
+Khi bật, mọi thành viên đã đăng nhập đều có thể xem, kể cả khi không có link.
+Danh sách mặc định riêng tư, độc lập với tùy chọn chia sẻ bài đang nghe.
+
+| API | Cách dùng |
+|---|---|
+| `GET /api/auth/me` | Đọc `data.shareFavorites`. Xem giá trị thiếu là false |
+| `PATCH /api/me/favorites-privacy` | Gửi `{"shareFavorites":true}` hoặc false. Chỉ thay đổi tài khoản đang đăng nhập |
+| `GET /api/users/:userId/favorites?page=1&limit=12` | Trả `data` là các bài còn hoạt động và `pagination` gồm page, limit, total, pages. Tối đa 100 bài mỗi trang |
+| `GET /api/songs/me/favorites` | Danh sách cá nhân, vẫn dùng được khi không chia sẻ |
+
+```js
+import userApi from "../../services/userApi";
+
+// Trong sự kiện đổi quyền của chủ tài khoản
+const { data } = await userApi.setFavoritesPrivacy(enabled);
+updateCurrentUser(data);
+
+// Trên hồ sơ thành viên
+const result = await userApi.favorites(userId, { page: 1, limit: 12 }, signal);
+const tracks = result.data;
+if (tracks.length) player.playCollection(tracks, tracks[0]._id);
+```
+
+Yêu cầu đăng nhập (401). Khi xem tài khoản khác, hiển thị trạng thái riêng tư
+với 404 nếu họ chưa chia sẻ, đã khóa hoặc không tồn tại. HTTP 200 kèm mảng
+rỗng nghĩa là đã cho xem nhưng chưa có bài. Tab tổng quan hiển thị 4 bài,
+tab nhạc yêu thích hiển thị 12 bài mỗi trang. Tắt chia sẻ chặn lần đọc tiếp
+theo mà không xóa lượt thích. Trang đang mở kiểm tra lại sau 30 giây và khi
+quay lại tab. Các bài đã đưa vào hàng đợi của người xem vẫn có thể phát.
+
 ## Bình luận
 
 `GET /api/songs/:id` trả thêm `data.commentCount` gồm cả phản hồi.
@@ -256,9 +291,15 @@ const { data: picks } = await songApi.recommendations(20, signal);
   200 lượt nghe gần nhất và 100 bài yêu thích gần nhất, ưu tiên nghệ sĩ,
   thể loại, tâm trạng và tag phù hợp. Lượt nghe mới có trọng số cao hơn.
   Bài thuộc mẫu lịch sử và yêu thích này được loại khỏi gợi ý. Có ưu tiên
-  nhạc thịnh hành 7 ngày và đa dạng nghệ sĩ. Người mới nhận nhạc thịnh hành
-  và bài mới. Có thể trả mảng rỗng khi hết bài phù hợp. API
-  `/songs/me/listening-insights` cũng sử dụng cách tính này ở `recommendedSongs`.
+  nhạc thịnh hành 7 ngày và đa dạng nghệ sĩ. Khi hết bài ngoài mẫu này,
+  hệ thống xếp hạng lại các bài quen thuộc theo gu nghe.
+  Nếu chưa có lịch sử hoặc lượt thích nào gắn với bài còn trong kho, hệ thống
+  chọn ngẫu nhiên một thể loại hoặc album có bài, đưa các bài cùng nhóm lên
+  đầu rồi bổ sung bài ngẫu nhiên không trùng. Nếu kho chưa phân loại, chọn
+  trực tiếp từ các bài đang có. Mỗi lần gọi có thể nhận danh sách khác nhau.
+  `GET /songs/me/listening-insights` trả `data.topGenres` gồm `genre` và
+  `userListens` theo số lượt nghe, cùng `data.recommendedSongs` dùng chung
+  thuật toán. Không dùng thể loại ngẫu nhiên để ghi vào lịch sử của người mới.
 
 ## Chuyển bài
 
