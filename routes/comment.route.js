@@ -17,7 +17,7 @@ function present(comment, viewer, replyCount = 0) {
   const { reactions = {}, author, __v, ...fields } = comment;
   const counts = {};
   for (const icon of Object.values(reactions)) counts[icon] = (counts[icon] || 0) + 1;
-  return { ...fields, author: publicUser(author), replyCount,
+  return { pinned: false, ...fields, author: publicUser(author), replyCount,
     reactions: counts, myReaction: reactions[viewer] ?? null };
 }
 

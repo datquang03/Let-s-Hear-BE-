@@ -1,6 +1,7 @@
 import { Router } from "express";
 import authenticate from "../middlewares/auth.middleware.js";
 import { readSession } from "../service/auth-session.service.js";
+import { createPlaylistCoverToken, readSongBlob, SongBlobError } from "../service/song-blob.service.js";
 import Playlist from "../model/playlist.model.js";
 import User from "../model/user.model.js";
 import Song from "../model/song.model.js";
@@ -20,7 +21,10 @@ router.get("/saved", authenticate, async (req, res) => {
 router.get("/user/:userId", (req, res) =>
   list(req, res, summary({ owner: id(req.params.userId), isPublic: true }), newest));
 
-function fields(body = {}) {
+router.post("/cover-upload-token", authenticate, createPlaylistCoverToken);
+
+async function fields(req) {
+  const body = req.body ?? {};
   const result = {};
   for (const key of ["name", "description", "coverImage", "isPublic"]) {
     if (!Object.hasOwn(body, key)) continue;
@@ -31,17 +35,27 @@ function fields(body = {}) {
     else check(typeof value === "string");
     result[key] = value;
   }
+  if (Object.hasOwn(body, "blobCoverUrl")) {
+    check(!Object.hasOwn(body, "coverImage"), "Chỉ gửi một ảnh bìa");
+    result.coverImage = body.blobCoverUrl;
+  }
+  if (Object.hasOwn(body, "blobCoverUrl") ||
+      URL.parse(result.coverImage ?? "")?.hostname.endsWith(".blob.vercel-storage.com")) {
+    const image = await readSongBlob(result.coverImage, "playlistCover", req.user.id);
+    result.coverImage = image.coverImage;
+  }
   check(Object.keys(result).length);
   return result;
 }
 router.post("/", authenticate, async (req, res) => {
-  const data = await Playlist.create({ owner: req.user.id, isPublic: false, ...fields(req.body) });
+  const data = await Playlist.create({ owner: req.user.id, isPublic: false, ...await fields(req) });
   res.status(201).json({ data });
 });
 
 router.param("pid", (req, res, next, value) => { req.pid = id(value); next(); });
 router.get("/:pid", async (req, res) => {
-  const viewer = readSession(req)?.id;
+  const session = readSession(req);
+  const viewer = session && await User.exists({ _id: session.id, isActive: true }) ? session.id : null;
   const data = await Playlist.findOne({ _id: req.pid, ...(viewer ?
     { $or: [{ isPublic: true }, { owner: viewer }] } : { isPublic: true }) })
     .populate("owner", "username avatar").populate({ path: "songs.song", match: active }).lean();
@@ -82,7 +96,7 @@ async function clearLinks(playlist) {
   await Promise.all([Saved.deleteMany({ playlist }), Notification.deleteMany({ playlist })]);
 }
 router.patch("/:pid", owned, async (req, res) => {
-  const changes = fields(req.body);
+  const changes = await fields(req);
   const data = await req.playlist.set(changes).save();
   if (changes.isPublic === false) await clearLinks(req.pid);
   res.json({ data });
@@ -120,6 +134,10 @@ router.put("/:pid/order", owned, async (req, res) => {
     live.every(value => order.includes(String(value))), "Hãy gửi đủ các bài đang có, mỗi bài một lần");
   data.songs = order.map(key => entries.get(key));
   res.json({ data: await data.save() });
+});
+router.use((error, req, res, next) => {
+  if (error instanceof SongBlobError) return res.status(error.status).json({ message: error.message });
+  return next(error);
 });
 router.use(errors);
 export default router;

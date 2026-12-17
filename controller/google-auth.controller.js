@@ -45,6 +45,7 @@ export const startGoogleLogin = (_req, res) => {
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     response_type: "code",
+    prompt: "select_account",
     scope: "openid email profile",
     state,
     nonce,
@@ -99,27 +100,37 @@ async function exchangeGoogleCode(code, flow, { clientId, clientSecret, redirect
   return claims;
 }
 
+async function resolveGoogleIdentity(googleSubject, email) {
+  const user = await User.findOne({ googleSubject });
+  if (user) return { user };
+  // Email may change or be reassigned. Never replace a linked Google subject.
+  const conflict = await User.findOne({ email }).select("isActive isEmailVerified +googleSubject");
+  if (!conflict) return null;
+  // Another callback may have created the user between the two reads.
+  if (conflict.googleSubject === googleSubject) return { user: conflict };
+  return { error: conflict.googleSubject ? "google_account_mismatch" : "email_in_use" };
+}
+
 async function findOrCreateGoogleUser(claims) {
   const googleSubject = claims.sub;
   const email = claims.email.trim().toLowerCase();
-  const existing = await User.findOne({ googleSubject });
+  const existing = await resolveGoogleIdentity(googleSubject, email);
   if (existing) return existing;
-  if (await User.exists({ email })) return null;
 
   const name = typeof claims.name === "string" ? claims.name : "";
   const prefix = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 17);
   try {
-    return await User.create({
+    const user = await User.create({
       googleSubject,
       email,
       username: `${prefix || "google"}_${randomBytes(6).toString("hex")}`,
       isEmailVerified: true,
     });
+    return { user };
   } catch (error) {
     if (error.code !== 11000) throw error;
-    const concurrent = await User.findOne({ googleSubject });
+    const concurrent = await resolveGoogleIdentity(googleSubject, email);
     if (concurrent) return concurrent;
-    if (await User.exists({ email })) return null;
     throw error;
   }
 }
@@ -149,8 +160,8 @@ export const finishGoogleLogin = async (req, res) => {
 
   try {
     const claims = await exchangeGoogleCode(req.query.code, flow, config);
-    const user = await findOrCreateGoogleUser(claims);
-    if (!user) return redirectError(res, "email_in_use");
+    const { user, error } = await findOrCreateGoogleUser(claims);
+    if (error) return redirectError(res, error);
     if (!user.isActive || !user.isEmailVerified) return redirectError(res, "blocked");
 
     return (await setSessionCookie(res, user._id, false)).redirect(303, clientUrl("/").href);

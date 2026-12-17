@@ -1,4 +1,41 @@
-# Trạng thái online và bình luận bài hát
+# Let's Hear · Hướng dẫn tích hợp frontend
+
+## Mở tính năng trên website
+
+| Đường dẫn FE | Thao tác |
+|---|---|
+| `/library` | Chọn kỳ xếp hạng, lọc theo thể loại và bấm Play để phát theo thứ tự bảng |
+| `/library?tab=explore` | Kết hợp bộ lọc tâm trạng và thẻ |
+| `/library?tab=picks` | Xem đề xuất riêng khi đã đăng nhập |
+| `/library?tab=mine` | Tạo playlist, mở playlist, tìm bài để thêm |
+| `/playlists/:pid` | Phát, kéo thả hoặc dùng mũi tên để đổi thứ tự, gỡ bài, sửa tên, chia sẻ |
+| `/library?tab=saved` | Xem playlist công khai đã lưu từ người khác |
+| `/library?member=:userId` | Xem playlist công khai từ hồ sơ thành viên |
+| `/library?tab=inbox` | Đọc và xóa thông báo |
+| `/library?tab=reports` | Admin xem và xử lý báo cáo |
+| `/songs/:songId` | Quản lý bình luận, xem người đang nghe, thêm bài vào playlist |
+| `/profile` | Bật hoặc tắt công khai bài đang nghe |
+| `/dashboard/songs` | Admin nhập mood và tag khi thêm hoặc sửa bài |
+
+## Quy ước gọi API
+
+FE dùng Axios trong `src/services/api.js`. URL gốc đã bao gồm `/api`.
+Các bảng phía dưới dùng đường dẫn tương đối với URL gốc trừ khi ghi rõ `/api`.
+Ví dụ dưới đây dùng đường dẫn import từ `src/pages/songs/`.
+
+```js
+import songApi, {
+  playlistApi, notificationApi, commentApi, nowPlaying
+} from "../../services/songApi";
+```
+
+Các hàm mới trả về body đã bóc lớp Axios. Đọc `result.data` và
+`result.pagination`, không đọc `result.data.data`. Riêng request gọi trực tiếp
+bằng Axios cần lấy `response.data.data`. HTTP 204 trả về null qua hàm `send`.
+Các hàm GET nhận AbortSignal, nên hủy request khi chuyển trang hoặc đổi người dùng.
+Danh sách playlist, người nghe, báo cáo và thông báo dùng `page=1&limit=20`,
+tối đa 50 mục mỗi trang, trả `pagination: {page, limit, total, pages}`.
+Trending và đề xuất chỉ giới hạn số lượng bằng `limit`.
 
 Các API dùng cookie đăng nhập hiện tại. Khi gọi từ một origin khác, dùng
 `credentials: "include"` với fetch hoặc `withCredentials: true` với Axios.
@@ -57,4 +94,197 @@ reactions, myReaction`. Ví dụ `reactions` là `{"❤️":3,"👍":1}` và `my
 là emoji hoặc null. POST trả mục mới trong `data` với HTTP 201. PUT và DELETE trả
 `data` gồm `_id, reactions, myReaction` để cập nhật đúng mục trên giao diện.
 
-Chạy `npm test` để kiểm thử trên MongoDB tạm. Lần đầu thư viện có thể tải MongoDB.
+### Sửa, xóa, ghim và kiểm duyệt
+
+Trong bảng này, `C` là `/songs/:songId/comments/:commentId`.
+
+| API | Hàm FE và quyền |
+|---|---|
+| `PATCH C` | `commentApi.edit(songId, commentId, content)` chỉ dành cho tác giả. Trả nội dung mới và `editedAt` |
+| `DELETE C` | `commentApi.remove(songId, commentId)` cho tác giả hoặc admin. Xóa cả phản hồi nếu đây là bình luận gốc |
+| `PUT C/pin` | `commentApi.pin(songId, commentId, true)` dành cho admin. Truyền false để bỏ ghim, chỉ áp dụng cho bình luận gốc |
+| `POST C/report` | `commentApi.report(songId, commentId, reason)` cho nội dung của người khác. Lý do 1–500 ký tự. Thành công trả 201, báo trùng trả 409 |
+| `GET /admin/comment-reports` | `commentApi.reports({resolved:false, page:1}, signal)` dành cho admin |
+| `PATCH /admin/comment-reports/:rid` | `commentApi.resolve(rid, true)` đánh dấu đã xử lý. Truyền false để mở lại |
+
+```js
+const result = await songApi.getComments(songId, undefined, 1, 20, signal, "popular");
+const reply = await songApi.postComment(songId, result.data[0]._id, "Mình cũng thích!");
+await songApi.reactToComment(songId, reply._id, "❤️");
+```
+
+Chỉ gửi phản hồi khi đã có bình luận gốc. Hai hàm `postComment` và
+`reactToComment` trả trực tiếp đối tượng. Truyền null thay icon để gỡ.
+Mặc định sắp xếp mới nhất, `popular` ưu tiên số cảm xúc. Mục ghim luôn ở đầu.
+Giới hạn 10 bình luận và phản hồi còn tồn tại trong 60 giây trên mỗi tài khoản.
+Khi gặp 429, giữ nội dung người dùng đã soạn và cho thử lại sau.
+
+## Playlist
+
+| API | Hàm FE |
+|---|---|
+| `GET /playlists` | `playlistApi.mine({page:1}, signal)` |
+| `GET /playlists/saved` | `playlistApi.saved({page:1}, signal)` |
+| `GET /playlists/user/:uid` | `playlistApi.byUser(uid, {page:1}, signal)` |
+| `GET /playlists/:pid` | `playlistApi.detail(pid, signal)` |
+| `POST /playlists` | `playlistApi.create({name, description, isPublic})` |
+| `PATCH /playlists/:pid` | `playlistApi.update(pid, {isPublic:true})` |
+| `DELETE /playlists/:pid` | `playlistApi.remove(pid)` |
+| `PUT /playlists/:pid/songs/:sid` | `playlistApi.toggleSong(pid, sid, true)` thêm bài, không nhân đôi |
+| `DELETE /playlists/:pid/songs/:sid` | `playlistApi.toggleSong(pid, sid, false)` gỡ bài |
+| `PUT /playlists/:pid/order` | `playlistApi.reorder(pid, songIds)` |
+| `PUT /playlists/:pid/save` | `playlistApi.save(pid, true)` lưu playlist người khác. Truyền false sẽ gọi DELETE để bỏ lưu |
+| `POST /playlists/:pid/share` | `playlistApi.share(pid, userId)` gửi thông báo tới một thành viên |
+
+Tên dài 3–100 ký tự, mô tả tối đa 500. Playlist mới mặc định riêng tư. Chỉ chủ sở hữu sửa được và mỗi
+playlist chứa tối đa 500 bài. Đổi từ công khai về riêng tư sẽ gỡ các lượt lưu
+và thông báo liên quan. Khách có thể xem playlist công khai bằng link.
+
+```js
+const { data: created } = await playlistApi.create({ name: "Nhạc tối" });
+await playlistApi.toggleSong(created._id, songId, true);
+const { data: playlist } = await playlistApi.detail(created._id);
+const tracks = playlist.songs.map(entry => entry.song);
+if (tracks.length) player.playCollection(tracks, tracks[0]._id);
+// Sau khi sắp xếp lại tracks trên giao diện
+await playlistApi.reorder(playlist._id, tracks.map(track => track._id));
+```
+
+Danh sách tóm tắt không có mảng bài. Sau khi sửa hãy tải lại chi tiết để lấy
+`songs[].song` đầy đủ và `isSaved`. Dùng ID bài hát, không dùng ID phần tử
+playlist. Gửi đủ các ID còn phát được, mỗi ID một lần. Nếu gặp 409, tải lại
+trước khi sắp xếp tiếp. Sao chép liên kết chỉ chia sẻ URL, hàm `share` mới
+tạo thông báo trong ứng dụng.
+
+### Ảnh bìa playlist trên Vercel Blob
+
+Trong **Thư viện → Playlist cá nhân**, chọn ảnh khi tạo playlist, hoặc mở
+playlist của mình → **Chỉnh sửa** để thay hoặc gỡ ảnh. Hỗ trợ JPG, PNG, WEBP
+và GIF tối đa 5 MiB. Bấm **Bỏ chọn** để hủy chọn tệp mới. Bấm **Gỡ ảnh bìa**
+rồi lưu để quay về ảnh ghép từ các bài hát.
+
+1. Dùng `PlaylistCoverInput` với trường file `playlistCover`. Tạo FormData
+   trước khi chuyển trạng thái busy để tránh bỏ qua input bị disabled.
+2. `playlistApi.coverFields(form, setProgress)` gọi
+   `POST /api/playlists/cover-upload-token` với `{"extension":"png"}`.
+   API cần cookie đăng nhập, trả `data: {pathname, token, contentType}`.
+   Token có hiệu lực 15 phút cho một đường dẫn `playlist-covers/{userId}/{uuid}.png`.
+3. Hàm dùng `put` của `@vercel/blob/client` tải tệp trực tiếp lên kho Public.
+   Backend dùng `BLOB_READ_WRITE_TOKEN` và `SONG_BLOB_ORIGIN` hiện có.
+   Không đưa khóa đọc ghi vào FE. Ảnh có thể truy cập qua URL kể cả với
+   playlist riêng tư. Chỉ tải ảnh bạn muốn chia sẻ.
+4. Khi tạo hoặc sửa, gửi `blobCoverUrl` trong JSON. Backend đối chiếu kho,
+   thư mục chủ sở hữu, loại tệp và dung lượng qua HEAD rồi lưu URL vào
+   `coverImage`. Nếu không thay đổi ảnh, bỏ qua cả hai trường. Gửi
+   `coverImage: null` để gỡ. Không gửi đồng thời hai trường.
+
+```js
+const form = new FormData(event.currentTarget);
+const cover = await playlistApi.coverFields(form, setProgress);
+const fields = { name: form.get("name").trim(), ...cover };
+if (pid) await playlistApi.update(pid, fields);
+else await playlistApi.create(fields);
+```
+
+Thay hoặc gỡ ảnh chỉ cập nhật liên kết trong MongoDB. Tệp cũ vẫn ở Blob.
+Nếu upload thành công nhưng lưu playlist thất bại, tệp đã tải có thể chưa
+được liên kết. Ảnh cũ lưu bằng URL vẫn được hiển thị.
+
+## Đang nghe nhạc
+
+Độc lập với `isOnline`. Mặc định `shareListening=false`. Người xem phải đăng nhập.
+Trang hồ sơ và `MusicPlayerProvider.jsx` đã xử lý việc cập nhật, tránh tạo thêm
+timer trong từng thẻ bài hát.
+
+| API | Body hoặc kết quả |
+|---|---|
+| `PATCH /me/listening-privacy` | `{"shareListening":true}`. Cập nhật Redux bằng `updateCurrentUser` sau khi lưu |
+| `PUT /me/now-playing` | `{songId, position}`, vị trí tính bằng giây. Gửi lúc phát và mỗi 30 giây |
+| `DELETE /me/now-playing` | Dừng chia sẻ phiên đang phát khi pause, đóng hoặc đổi bài |
+| `GET /users/:uid/now-playing` | `nowPlaying(uid, signal)` trả `data: {song, position, updatedAt}` hoặc null |
+| `GET /songs/:sid/listeners` | `songApi.listeners(sid, {limit:5}, signal)`. Hiển thị `pagination.total` |
+
+Chỉ hiển thị người chủ động chia sẻ. Mỗi tài khoản có một trạng thái nghe,
+phiên cập nhật cuối cùng được ưu tiên. Sau 75 giây mất kết nối, trạng thái hết
+hạn. Khi tắt chia sẻ, backend xóa trạng thái. FE khác có thể cần đến lần tải
+lại kế tiếp để thấy thay đổi. Vị trí là ảnh chụp lúc gửi, không đồng bộ phát
+nhạc theo thời gian thực.
+
+## Thông báo
+
+| API | Hàm FE |
+|---|---|
+| `GET /notifications` | `notificationApi.list({page:1, unread:true}, signal)`. Bỏ unread để lấy tất cả |
+| `GET /notifications/unread-count` | `notificationApi.count(signal)` trả `data.count` |
+| `PATCH /notifications/:nid/read` | `notificationApi.read(nid)` |
+| `PATCH /notifications/read-all` | `notificationApi.readAll()` |
+| `DELETE /notifications/:nid` | `notificationApi.remove(nid)` |
+
+Thông báo có `_id, type, actor, createdAt, readAt` và các ID liên quan.
+`readAt === null` nghĩa là chưa đọc. `reply, reaction, pinned` mở
+`/songs/{song}#song-comments`. `playlist_shared, playlist_saved` mở
+`/playlists/{playlist}`. Kiểm tra `actor?.username` nếu tài khoản đã bị xóa.
+Không tự thông báo cho chính mình. Sự kiện cùng loại, cùng người gửi, người
+nhận và đối tượng được gộp. Thư viện kiểm tra số chưa đọc mỗi 30 giây.
+
+## Trending, tâm trạng và đề xuất
+
+```js
+const { data: rows } = await songApi.trending({ period: "7d", genre: "Pop", limit: 20 }, signal);
+const { data: labels } = await songApi.labels(signal);
+const page = await songApi.getAllSongs({ mood: "chill", tag: "lofi", page: 1 }, { signal });
+const { data: picks } = await songApi.recommendations(20, signal);
+```
+
+- `GET /songs/trending` nhận `24h`, `7d` (mặc định), `30d` và thể loại tùy chọn.
+  Mỗi dòng có `song, rank, previousRank, change, plays, listeners, score`.
+  So sánh với khoảng thời gian liền trước cùng độ dài. `change > 0` là tăng
+  hạng, số âm là giảm, 0 là giữ nguyên, null là mới xuất hiện.
+  Điểm bằng 3 lần số người nghe khác nhau cộng số lượt nghe tính tối đa 5
+  lượt mỗi người mỗi bài trong kỳ. `plays` vẫn hiển thị tổng lượt thực ghi.
+  API ghi nhận lượt nghe từ 30 giây. Không phát sinh lượt nghe khi chỉ xem trang.
+- `GET /songs/labels` trả `{moods, tags}`. Bộ mood gồm chill, sad, happy,
+  romantic, energetic, relaxing, nostalgic và focus. Admin dùng `POST /songs`
+  hoặc `PUT /songs/:id` với `moods: ["chill","focus"], tags: ["lofi","cà phê"]`.
+  Tối đa 8 mood và 15 tag, mỗi tag tối đa 40 ký tự. Với FormData, dùng
+  `form.set("tags", JSON.stringify(tags))`. Gửi mảng rỗng để xóa, bỏ trường
+  để giữ nguyên. Dữ liệu cũ có thể thiếu trường nên đọc `song.tags ?? []`.
+- `GET /songs?mood=chill,focus&tag=lofi` lọc các bài có ít nhất một mood đã
+  chọn và có tag lofi. Áp dụng tương tự với `/songs/search`. Bộ lọc dùng
+  `mood, tag` số ít, còn dữ liệu lưu dùng `moods, tags` số nhiều.
+- `GET /songs/me/recommendations` yêu cầu đăng nhập. Thuật toán lấy tối đa
+  200 lượt nghe gần nhất và 100 bài yêu thích gần nhất, ưu tiên nghệ sĩ,
+  thể loại, tâm trạng và tag phù hợp. Lượt nghe mới có trọng số cao hơn.
+  Bài thuộc mẫu lịch sử và yêu thích này được loại khỏi gợi ý. Có ưu tiên
+  nhạc thịnh hành 7 ngày và đa dạng nghệ sĩ. Người mới nhận nhạc thịnh hành
+  và bài mới. Có thể trả mảng rỗng khi hết bài phù hợp. API
+  `/songs/me/listening-insights` cũng sử dụng cách tính này ở `recommendedSongs`.
+
+## Chuyển bài
+
+Dùng `useMusicPlayer()` trong component React và gọi `player.playSong(song)`,
+`player.playCollection(tracks, songId)` hoặc `player.skip(1)`. Khi phát riêng
+một bài, hàng đợi dùng gợi ý cá nhân rồi dự phòng bằng bài cùng thể loại và
+danh mục. Khi phát playlist, thứ tự lấy từ danh sách đã truyền.
+
+`MusicPlayerProvider.jsx` giảm âm trong khoảng 220 ms khi chuyển thủ công,
+giảm âm ở cuối bài khi tự chuyển và tăng âm trong 420 ms khi bài mới bắt đầu.
+Đây là chuyển tuần tự trên một thẻ audio. Có thể có khoảng chờ tải giữa hai
+bài. Khi tab ẩn, tắt tiếng hoặc trình duyệt hạn chế điều chỉnh âm lượng,
+hiệu ứng có thể không nghe rõ. Không cần API chuyển bài hay thẻ audio thứ hai.
+
+## Kiểm tra trước khi phát hành
+
+1. Chạy `npm test` tại BE. Kiểm thử sử dụng MongoDB tạm. Lần đầu thư viện có thể tải MongoDB.
+2. Tại FE chạy `npm run build`. Test hai tài khoản, trong đó một tài khoản admin.
+3. Tạo playlist riêng tư và mở bằng tài khoản thứ hai, mong đợi 404. Bật công khai,
+   thử lưu, phát, đảo thứ tự bằng chủ sở hữu, sau đó tắt công khai.
+4. Bật chia sẻ trong hồ sơ, phát bài và kiểm tra từ tài khoản thứ hai. Thử pause,
+   chuyển bài, tua, đổi âm lượng và tắt chia sẻ.
+5. Thử trả lời, thả cảm xúc, ghim, báo cáo và đánh dấu thông báo đã đọc. Kiểm tra
+   bộ lọc và các kỳ xếp hạng khi có dữ liệu lẫn khi danh sách trống.
+
+Với lỗi Axios, đọc `error.response?.data?.message` và `errors` nếu có.
+400 là dữ liệu sai, 401 cần đăng nhập, 403 thiếu quyền, 404 không tìm thấy
+hoặc tài nguyên riêng tư, 409 trùng hoặc xung đột, 429 cần chờ. Triển khai
+BE trước FE để tránh giao diện mới gọi API chưa có trên production.

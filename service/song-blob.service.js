@@ -8,28 +8,36 @@ import { pipeline } from "node:stream/promises";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { analyzeSongAudio } from "./song-waveform.service.js";
 
+const cover = {
+  directory: "covers",
+  limit: 5 * 1024 ** 2,
+  types: { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" },
+};
 const media = {
   audio: {
     directory: "songs",
     limit: 100 * 1024 ** 2,
     types: { mp3: "audio/mpeg", aac: "audio/aac", mp4: "video/mp4" },
   },
-  cover: {
-    directory: "covers",
-    limit: 5 * 1024 ** 2,
-    types: { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" },
-  },
+  cover,
+  playlistCover: { ...cover, directory: "playlist-covers" },
 };
 
 export const songBlobEnabled = () =>
   Boolean(process.env.BLOB_READ_WRITE_TOKEN && process.env.SONG_BLOB_ORIGIN);
 
-export const createSongUploadToken = async (req, res) => {
+export const createSongUploadToken = (req, res) =>
+  issueUploadToken(req, res, req.body?.kind === "playlistCover" ? null : req.body?.kind);
+
+export const createPlaylistCoverToken = (req, res) =>
+  issueUploadToken(req, res, "playlistCover");
+
+async function issueUploadToken(req, res, kind) {
   if (!songBlobEnabled()) {
     return res.status(503).json({ message: "Chưa cấu hình Vercel Blob cho bài hát" });
   }
-  const { kind, extension } = req.body || {};
-  const config = Object.hasOwn(media, kind) ? media[kind] : null;
+  const extension = typeof req.body?.extension === "string" ? req.body.extension.toLowerCase() : "";
+  const config = typeof kind === "string" && Object.hasOwn(media, kind) ? media[kind] : null;
   const contentType = config && Object.hasOwn(config.types, extension) && config.types[extension];
   if (!contentType) {
     return res.status(400).json({ message: "Định dạng tệp tải lên không hợp lệ" });
@@ -41,6 +49,7 @@ export const createSongUploadToken = async (req, res) => {
       allowedContentTypes: [contentType],
       maximumSizeInBytes: config.limit,
       addRandomSuffix: false,
+      allowOverwrite: false,
       validUntil: Date.now() + 15 * 60_000,
     });
     return res.json({ data: { pathname, token, contentType } });
@@ -48,10 +57,11 @@ export const createSongUploadToken = async (req, res) => {
     console.error("Không thể cấp quyền upload Blob", { name: error.name });
     return res.status(503).json({ message: "Không thể cấp quyền tải tệp lên" });
   }
-};
+}
 
 export const readSongBlob = async (value, kind, userId) => {
-  const label = kind === "cover" ? "Ảnh bìa" : "Tệp nhạc";
+  const isCover = kind === "cover" || kind === "playlistCover";
+  const label = isCover ? "Ảnh bìa" : "Tệp nhạc";
   const config = media[kind];
   const origin = URL.parse(process.env.SONG_BLOB_ORIGIN?.trim() ?? "");
   if (!songBlobEnabled() || origin?.protocol !== "https:" ||
@@ -75,7 +85,7 @@ export const readSongBlob = async (value, kind, userId) => {
   let response;
   try {
     response = await fetch(url, {
-      method: kind === "cover" ? "HEAD" : "GET",
+      method: isCover ? "HEAD" : "GET",
       redirect: "error",
       signal: AbortSignal.timeout(25_000),
     });
@@ -96,7 +106,7 @@ export const readSongBlob = async (value, kind, userId) => {
     if (!Number.isSafeInteger(size) || size < 1 || size > config.limit || !validType) {
       throw new SongBlobError(400, `${label} trên Blob có dung lượng hoặc định dạng không hợp lệ`);
     }
-    if (kind === "cover") return { coverImage: url.href };
+    if (isCover) return { coverImage: url.href };
     if (!response.body) throw new SongBlobError(502, "Blob không trả nội dung tệp nhạc");
 
     const directory = await mkdtemp(join(tmpdir(), "song-audio-"));
