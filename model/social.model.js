@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { notificationsChanged } from "../service/notification-socket.service.js";
 
 const { Schema } = mongoose;
 const ref = (model, required = true) => ({ type: Schema.Types.ObjectId, ref: model, required });
@@ -34,8 +35,17 @@ export async function notify({ recipient, actor, type, comment, playlist, song, 
   if (!recipient || String(recipient) === String(actor)) return;
   const key = { recipient, actor, type, comment: comment ?? null, playlist: playlist ?? null };
   try {
-    await Notification.updateOne(key, { $setOnInsert: { ...key, song, icon } }, { upsert: true });
+    const update = { $setOnInsert: { ...key, song } };
+    if (icon !== undefined) update.$set = { icon };
+    const result = await Notification.updateOne(key, update, { upsert: true });
+    if (result.upsertedCount || icon !== undefined) await notificationsChanged(recipient);
   } catch (error) {
     if (error.code !== 11000) console.error("Không thể lưu thông báo", error.name);
   }
+}
+
+export async function removeNotifications(filter) {
+  const recipients = filter.recipient ? [filter.recipient] : await Notification.distinct("recipient", filter);
+  const result = await Notification.deleteMany(filter);
+  if (result.deletedCount) await Promise.all(recipients.map(notificationsChanged));
 }

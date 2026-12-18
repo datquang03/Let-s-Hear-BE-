@@ -4,7 +4,7 @@ import Comment, { icons } from "../model/comment.model.js";
 import Song from "../model/song.model.js";
 import { publicUser } from "../model/user.model.js";
 import authenticate, { isAdmin } from "../middlewares/auth.middleware.js";
-import { Notification, Report, notify } from "../model/social.model.js";
+import { removeNotifications, Report, notify } from "../model/social.model.js";
 import { check, errors } from "./social-utils.js";
 import { readSession } from "../service/auth-session.service.js";
 
@@ -106,11 +106,8 @@ async function react(req, res) {
   if (!comment) return missing(res);
   const event = { actor: req.user.id, recipient: comment.author, type: "reaction",
     song: req.songId, comment: comment._id };
-  if (remove) await Notification.deleteOne(event);
-  else {
-    await notify({ ...event, icon });
-    await Notification.updateOne(event, { icon });
-  }
+  if (remove) await removeNotifications(event);
+  else await notify({ ...event, icon });
   const { reactions, myReaction } = present(comment, req.user.id);
   res.json({ data: { _id: comment._id, reactions, myReaction } });
 }
@@ -137,7 +134,7 @@ router.delete("/:commentId", authenticate, async (req, res) => {
   if (!comment) return missing(res);
   const ids = [comment._id, ...await Comment.distinct("_id", { parent: comment._id })];
   await Promise.all([Comment.deleteMany({ parent: comment._id }),
-    Notification.deleteMany({ comment: { $in: ids } }),
+    removeNotifications({ comment: { $in: ids } }),
     Report.updateMany({ comment: { $in: ids } }, { resolved: true })]);
   res.sendStatus(204);
 });
@@ -149,7 +146,7 @@ router.put("/:commentId/pin", authenticate, isAdmin, async (req, res) => {
   if (!comment) return missing(res);
   const event = { recipient: comment.author, type: "pinned", song: req.songId, comment: comment._id };
   if (pinned) await notify({ ...event, actor: req.user.id });
-  else await Notification.deleteMany(event);
+  else await removeNotifications(event);
   res.json({ data: { _id: comment._id, pinned } });
 });
 router.post("/:commentId/report", authenticate, async (req, res) => {

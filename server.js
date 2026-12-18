@@ -1,4 +1,6 @@
 import express from "express";
+import { createServer } from "node:http";
+import { attachNotifications } from "./service/notification-socket.service.js";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import helmet from "helmet";
@@ -17,7 +19,8 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173";
+const CLIENT_URL = new URL(process.env.CLIENT_URL || (process.env.VERCEL === "1"
+  ? "https://letshearfe.vercel.app" : "http://localhost:5173")).origin;
 
 app.use(helmet());
 app.use(cors({ origin: CLIENT_URL, credentials: true }));
@@ -57,10 +60,12 @@ app.get("/", (req, res) => {
   });
 });
 
+const server = createServer(app);
+attachNotifications(server, CLIENT_URL);
 if (process.env.VERCEL !== "1") {
-  app.listen(PORT, () => {
+  server.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
   });
 }
 
-export default app;
+export default server;

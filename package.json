@@ -27,10 +27,12 @@
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
     "music-metadata": "^12.5.0",
-    "nodemailer": "^10.6.7"
+    "nodemailer": "^10.6.7",
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "mongodb-memory-server-core": "^10.4.3",
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.14",
+    "socket.io-client": "^4.8.4"
   }
 }

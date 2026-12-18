@@ -164,7 +164,7 @@ export const finishGoogleLogin = async (req, res) => {
     if (error) return redirectError(res, error);
     if (!user.isActive || !user.isEmailVerified) return redirectError(res, "blocked");
 
-    return (await setSessionCookie(res, user._id, false)).redirect(303, clientUrl("/").href);
+    return (await setSessionCookie(res, user._id)).redirect(303, clientUrl("/").href);
   } catch (error) {
     console.error("Đăng nhập Google thất bại", { name: error.name });
     return redirectError(res, "failed");

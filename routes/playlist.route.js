@@ -5,7 +5,7 @@ import { createPlaylistCoverToken, readSongBlob, SongBlobError } from "../servic
 import Playlist from "../model/playlist.model.js";
 import User from "../model/user.model.js";
 import Song from "../model/song.model.js";
-import { Saved, Notification, notify } from "../model/social.model.js";
+import { Saved, removeNotifications, notify } from "../model/social.model.js";
 import { check, id, list, errors } from "./social-utils.js";
 
 const router = Router();
@@ -93,7 +93,7 @@ async function owned(req, res, next) {
   next();
 }
 async function clearLinks(playlist) {
-  await Promise.all([Saved.deleteMany({ playlist }), Notification.deleteMany({ playlist })]);
+  await Promise.all([Saved.deleteMany({ playlist }), removeNotifications({ playlist })]);
 }
 router.patch("/:pid", owned, async (req, res) => {
   const changes = await fields(req);

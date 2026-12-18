@@ -260,7 +260,32 @@ Thông báo có `_id, type, actor, createdAt, readAt` và các ID liên quan.
 `/songs/{song}#song-comments`. `playlist_shared, playlist_saved` mở
 `/playlists/{playlist}`. Kiểm tra `actor?.username` nếu tài khoản đã bị xóa.
 Không tự thông báo cho chính mình. Sự kiện cùng loại, cùng người gửi, người
-nhận và đối tượng được gộp. Thư viện kiểm tra số chưa đọc mỗi 30 giây.
+nhận và đối tượng được gộp.
+
+### Socket.IO và chuông thông báo
+
+Local dùng `CLIENT_URL=http://localhost:5173` và backend ở cổng 5000.
+Trên Vercel, đặt `CLIENT_URL=https://letshearfe.vercel.app` trong project BE.
+FE production mặc định kết nối tới `https://letshearbe.vercel.app`, có thể
+ghi đè bằng `VITE_SOCKET_URL` trong project FE. Không đặt localhost trên production.
+
+Mỗi lần kết nối, FE gọi `POST /api/notifications/socket-ticket` qua proxy
+hiện có với cookie đăng nhập. FE gửi `auth: { ticket }` qua Socket.IO
+(path `/socket.io/`, transport `websocket`). Vé có hạn 30 giây để bắt đầu
+kết nối. Không lưu vé vào localStorage. Kết nối hết hạn theo phiên đăng nhập.
+
+Khi thêm, cập nhật, đọc hoặc xóa thông báo, server gửi `notifications:changed`
+không kèm dữ liệu tới các tab của người nhận. Chuông tải lại số chưa đọc và
+danh sách đang mở khi nhận sự kiện hoặc kết nối lại. Khi tab hiển thị, chuông
+kiểm tra qua REST mỗi 30 giây ở production hoặc khi mất kết nối ở local.
+Đăng xuất ngắt socket của phiên đó.
+
+Khi `VERCEL=1`, các instance dùng chung MongoDB Change Streams trên collection
+`notificationsignals` với chỉ mục TTL 5 phút. Cần MongoDB replica set hoặc
+sharded cluster hỗ trợ Change Streams và quyền tạo chỉ mục, đọc, ghi, watch.
+Local dùng phòng trong bộ nhớ. Triển khai BE trước rồi FE. Trong DevTools,
+kiểm tra POST lấy vé trả 200, WebSocket trả 101 và có sự kiện
+`notifications:changed` khi tài khoản khác trả lời bình luận.
 
 ## Trending, tâm trạng và đề xuất
 

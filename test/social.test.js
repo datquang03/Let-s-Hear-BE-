@@ -1,6 +1,8 @@
 import test from "node:test";
+import { io } from "socket.io-client";
+import { attachNotifications } from "../service/notification-socket.service.js";
 import assert from "node:assert/strict";
-import { MongoMemoryServer } from "mongodb-memory-server-core";
+import { MongoMemoryServer, MongoMemoryReplSet } from "mongodb-memory-server-core";
 import { once } from "node:events";
 import express from "express";
 import mongoose from "mongoose";
@@ -23,8 +25,15 @@ test("presence expires and disabled accounts stay offline", () => {
 });
 
 test("sessions, comments, replies and reactions", async t => {
-  const db = await MongoMemoryServer.create();
-  t.after(async () => { await mongoose.disconnect(); await db.stop(); });
+  const db = process.env.VERCEL === "1"
+    ? await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    : await MongoMemoryServer.create();
+  let sockets;
+  t.after(async () => {
+    await sockets?.close();
+    await mongoose.disconnect();
+    await db.stop();
+  });
   await mongoose.connect(db.getUri());
   process.env.JWT_SECRET = "test-only";
   const app = express().use(express.json()).use("/auth", auth)
@@ -32,7 +41,17 @@ test("sessions, comments, replies and reactions", async t => {
   app.use("/users", users);
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => server.close());
+  sockets = attachNotifications(server, "http://localhost:5173");
+  function client(cookie, ticket) {
+    const socket = io("http://127.0.0.1:" + server.address().port, {
+      extraHeaders: { cookie }, auth: { ticket }, transports: ["websocket"], reconnection: false,
+    });
+    t.after(() => socket.disconnect());
+    return socket;
+  }
+  const waitFor = (socket, event) => once(socket, event, { signal: AbortSignal.timeout(5000) });
+  const [error] = await waitFor(client(""), "connect_error");
+  assert.equal(error.message, "Unauthorized");
   async function call(path, method = "GET", cookie = "", body, status = 200) {
     const response = await fetch("http://127.0.0.1:" + server.address().port + path, {
       method, headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -168,11 +187,24 @@ test("sessions, comments, replies and reactions", async t => {
   assert.equal((await call(profile, "GET", a)).data.email, "alice@example.com");
   await call(profile, "PUT", b, { username: "changed" }, 403);
   const path = base + "/" + root._id;
+  const { ticket } = await call("/notifications/socket-ticket", "POST", a);
+  assert.ok(ticket);
+  await call("/notifications/unread-count", "GET", "token=" + ticket, undefined, 401);
+  const alice = client("", ticket), bob = client(b);
+  await Promise.all([alice, bob].map(socket => waitFor(socket, "connect")));
+  let bobEvents = 0;
+  bob.on("notifications:changed", () => bobEvents++);
+  const changed = waitFor(alice, "notifications:changed");
   const reply = (await call(path + "/replies", "POST", b, { content: "hi" }, 201)).data;
+  await changed;
   await call(base + "/" + reply._id + "/replies", "POST", a, { content: "nested" }, 404);
   await call("/songs/" + second.insertedId + "/comments/" + root._id + "/replies", "GET", a, undefined, 404);
   assert.equal((await call(path + "/replies")).data[0].author.username, "bob");
+  assert.equal(bobEvents, 0);
+  const reaction = waitFor(bob, "notifications:changed");
   await call(base + "/" + reply._id + "/reaction", "PUT", a, { icon: "😂" });
+  await reaction;
+  assert.equal(bobEvents, 1);
   assert.equal((await call(path + "/replies", "GET", a)).data[0].myReaction, "😂");
   await call(base + "?limit=51", "GET", "", undefined, 400);
   const detail = (await call(song)).data;
@@ -198,7 +230,9 @@ test("sessions, comments, replies and reactions", async t => {
   await call("/notifications/" + notifications.data[0]._id + "/read", "PATCH", b, undefined, 404);
   await call("/notifications/read-all", "PATCH", a, undefined, 204);
   assert.equal((await call("/notifications/unread-count", "GET", a)).data.count, 0);
+  const disconnected = waitFor(alice, "disconnect");
   await call("/auth/logout", "POST", a);
+  assert.equal((await disconnected)[0], "io server disconnect");
   assert.equal((await call(base)).data[0].author.isOnline, true);
   await call("/auth/logout", "POST", other);
   assert.equal((await call(base)).data[0].author.isOnline, false);

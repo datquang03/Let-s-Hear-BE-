@@ -1,4 +1,5 @@
 import User from "../model/user.model.js";
+import { disconnectSession } from "../service/notification-socket.service.js";
 import { Playing } from "../model/social.model.js";
 import bcrypt from "bcryptjs";
 import { readSession, sessionCookieOptions, setSessionCookie } from "../service/auth-session.service.js";
@@ -607,6 +608,7 @@ export const logout = async (req, res) => {
     res.clearCookie("token", sessionCookieOptions());
     const session = readSession(req);
     if (session) {
+      await disconnectSession(session.key);
       await Playing.deleteOne({ user: session.id, session: session.key });
       await User.updateOne({ _id: session.id }, { $pull: { presence: { key: session.key } } },
         { timestamps: false });

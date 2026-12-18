@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { notificationsChanged, issueSocketTicket } from "../service/notification-socket.service.js";
 import authenticate, { isAdmin } from "../middlewares/auth.middleware.js";
 import { Notification, Report, Playing } from "../model/social.model.js";
 import User from "../model/user.model.js";
@@ -12,6 +13,7 @@ const fresh = () => ({ expires: { $gt: new Date() } });
 const noCache = (_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); };
 
 router.use("/notifications", noCache, authenticate);
+router.post("/notifications/socket-ticket", issueSocketTicket);
 router.get("/notifications", async (req, res) => {
   const filter = { recipient: req.user.id };
   if (req.query.unread === "true") filter.readAt = null;
@@ -23,16 +25,19 @@ router.get("/notifications/unread-count", async (req, res) => {
 });
 router.patch("/notifications/read-all", async (req, res) => {
   await Notification.updateMany({ recipient: req.user.id, readAt: null }, { readAt: new Date() });
+  await notificationsChanged(req.user.id);
   res.sendStatus(204);
 });
 router.patch("/notifications/:nid/read", async (req, res) => {
   const data = await Notification.findOneAndUpdate({ _id: id(req.params.nid), recipient: req.user.id },
     { readAt: new Date() }, { returnDocument: "after" });
   check(data, "Không tìm thấy thông báo", 404);
+  await notificationsChanged(req.user.id);
   res.json({ data });
 });
 router.delete("/notifications/:nid", async (req, res) => {
   await Notification.deleteOne({ _id: id(req.params.nid), recipient: req.user.id });
+  await notificationsChanged(req.user.id);
   res.sendStatus(204);
 });
 
