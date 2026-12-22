@@ -1,3 +1,4 @@
+import audio from "./audio.route.js";
 import express from "express";
 import comments from "./comment.route.js";
 import { chart, moods, recommend } from "../service/discovery.service.js";
@@ -29,7 +30,10 @@ import authenticate, { isAdmin } from "../middlewares/auth.middleware.js";
 import uploadSongAudio from "../middlewares/song-upload.middleware.js";
 import { createSongUploadToken, songBlobEnabled } from "../service/song-blob.service.js";
 
+import { music } from "./playback.route.js";
 const router = express.Router();
+router.use(audio);
+router.use(music);
 
 router.get("/", getAllSongs);
 router.get("/labels", async (_req, res) => {

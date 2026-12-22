@@ -142,8 +142,8 @@ export const readSongBlob = async (value, kind, userId) => {
 export const analyzeStoredSongAudio = async (audioFile, owner) => {
   if (typeof audioFile !== "string") throw new Error("Thiếu đường dẫn âm thanh");
   if (audioFile.startsWith("https://")) {
-    const { duration, durationSeconds, peaks } = await readSongBlob(audioFile, "audio", String(owner));
-    return { duration, durationSeconds, peaks };
+    const { duration, durationSeconds, peaks, analysis } = await readSongBlob(audioFile, "audio", String(owner));
+    return { duration, durationSeconds, peaks, analysis };
   }
 
   const match = /^\/uploads\/songs\/([\w-]+\.(?:mp3|aac|m4a|mp4))$/i.exec(audioFile);

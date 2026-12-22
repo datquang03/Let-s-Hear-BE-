@@ -8,7 +8,7 @@ import { readSession } from "./auth-session.service.js";
 let io;
 const distributed = process.env.VERCEL === "1";
 const Signal = mongoose.model("NotificationSignal", new mongoose.Schema({
-  room: String,
+  room: String, listening: Object,
   createdAt: { type: Date, default: Date.now, expires: 300 },
 }));
 
@@ -27,7 +27,11 @@ function socketSession(socket) {
   return { id: claims.sub, key: claims.key, exp: claims.sessionExpiry };
 }
 
-function deliver(room) {
+function deliver(room, listening) {
+  if (listening) {
+    const { recipients, ...payload } = listening;
+    return io.to(recipients.map(user => "user:" + user)).emit("room:changed", payload);
+  }
   if (room.startsWith("session:")) io.in(room).disconnectSockets(true);
   else io.to(room).emit("notifications:changed");
 }
@@ -37,7 +41,7 @@ function watchSignals() {
   if (stream) return;
   const watcher = Signal.collection.watch([{ $match: { operationType: "insert" } }]);
   stream = watcher;
-  watcher.on("change", ({ fullDocument }) => deliver(fullDocument.room));
+  watcher.on("change", ({ fullDocument }) => deliver(fullDocument.room, fullDocument.listening));
   watcher.on("error", error => {
     console.error("Notification stream", error.name);
     if (stream === watcher) {
@@ -47,13 +51,13 @@ function watchSignals() {
   });
 }
 
-async function publish(room) {
-  if (!distributed) return io && deliver(room);
+async function publish(room, listening) {
+  if (!distributed) return io && deliver(room, listening);
   try {
-    await Signal.create({ room });
+    await Signal.create({ room, listening });
   } catch (error) {
     console.error("Notification signal", error.name);
-    if (io) deliver(room);
+    if (io) deliver(room, listening);
   }
 }
 
@@ -108,4 +112,9 @@ export function notificationsChanged(recipient) {
 
 export function disconnectSession(key) {
   return publish("session:" + key);
+}
+
+export function roomChanged(room, recipients, action, reaction) {
+  return publish("listening", { recipients: [...new Set(recipients.map(String))],
+    roomId: String(room._id), version: room.__v, action, reaction });
 }

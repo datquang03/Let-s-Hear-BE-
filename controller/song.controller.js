@@ -1,3 +1,4 @@
+import { enrichTracks } from "../service/playable-song.service.js";
 import { publicUser } from "../model/user.model.js";
 import Comment from "../model/comment.model.js";
 import { labels, recommend } from "../service/discovery.service.js";
@@ -214,31 +215,19 @@ const relatedNameFilters = async (field, name) => {
 const getListenCounts = async (songs) => {
   if (songs.length === 0) return songs;
 
-  const artistIds = songs.flatMap(({ artistId }) => artistId ? [artistId] : []);
-  const albumIds = songs.flatMap(({ albumId }) => albumId ? [albumId] : []);
-  const [counts, artists, albums] = await Promise.all([
+  const [counts, tracks] = await Promise.all([
     ListeningHistory.aggregate([
       { $match: { song: { $in: songs.map((song) => song._id) } } },
       { $group: { _id: "$song", totalListens: { $sum: 1 } } },
     ]),
-    artistIds.length
-      ? Artist.find({ _id: { $in: artistIds } }).select("name avatar").lean()
-      : [],
-    albumIds.length
-      ? Album.find({ _id: { $in: albumIds } }).select("name coverImage").lean()
-      : [],
+    enrichTracks(songs),
   ]);
   const countsBySong = new Map(
     counts.map((entry) => [String(entry._id), entry.totalListens]),
   );
 
-  const artistsById = new Map(artists.map((artist) => [String(artist._id), artist]));
-  const albumsById = new Map(albums.map((album) => [String(album._id), album]));
-  return songs.map((song) => ({
-    ...withAlbum(
-      withArtist(song, artistsById.get(String(song.artistId))),
-      albumsById.get(String(song.albumId)),
-    ),
+  return tracks.map(song => ({
+    ...song, peaks: song.peaks ?? [], lyrics: song.lyrics ?? null, description: song.description ?? null,
     totalListens: countsBySong.get(String(song._id)) || 0,
   }));
 };
@@ -269,7 +258,7 @@ const listSongs = async (req, res, filter, message) => {
     }
     const [songs, total] = await Promise.all([
       Song.find(query)
-        .sort({ createdAt: -1, _id: -1 })
+        .sort(req.params.albumId ? { discNumber: 1, trackNumber: 1, _id: 1 } : { createdAt: -1, _id: -1 })
         .skip(pagination.skip)
         .limit(pagination.limit)
         .populate({ path: "owner", select: "username role avatar isActive +presence", transform: publicUser })
@@ -678,6 +667,7 @@ export const createSong = async (req, res) => {
 
     const song = await Song.create({
       ...payload,
+      analysis: audio.fields.analysis ?? blobFields.analysis,
       peaks: audio.fields.peaks ?? blobFields.peaks,
       durationSeconds: audio.fields.durationSeconds ?? blobFields.durationSeconds,
       artistId: artist._id,
@@ -753,6 +743,7 @@ export const updateSong = async (req, res) => {
         .json({ message: "Dữ liệu bài hát không hợp lệ", errors });
     }
     if (uploadedFields.peaks) {
+      payload.analysis = uploadedFields.analysis;
       payload.peaks = uploadedFields.peaks;
       payload.durationSeconds = uploadedFields.durationSeconds;
     } else if (payload.audioFile && payload.audioFile !== song.audioFile) {
@@ -773,6 +764,7 @@ export const updateSong = async (req, res) => {
 
     const previousAudioFile = song.audioFile;
     const previousCoverImage = song.coverImage;
+    if (payload.audioFile && payload.audioFile !== previousAudioFile) song.variants = [];
     Object.assign(song, payload);
     await song.save();
     saved = true;

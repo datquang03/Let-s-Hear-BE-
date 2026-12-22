@@ -1,3 +1,5 @@
+import rooms from "./routes/rooms.route.js";
+import search from "./routes/search.route.js";
 import express from "express";
 import { createServer } from "node:http";
 import { attachNotifications } from "./service/notification-socket.service.js";
@@ -23,11 +25,16 @@ const CLIENT_URL = new URL(process.env.CLIENT_URL || (process.env.VERCEL === "1"
   ? "https://letshearfe.vercel.app" : "http://localhost:5173")).origin;
 
 app.use(helmet());
-app.use(cors({ origin: CLIENT_URL, credentials: true }));
+app.use(cors({ origin: CLIENT_URL, credentials: true,
+  exposedHeaders: ["Accept-Ranges", "Content-Range", "Content-Length"] }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use((err, req, res, next) => {
+  if (![400, 413].includes(err.status)) return next(err);
+  res.status(err.status).json({ message: "Dữ liệu không hợp lệ hoặc quá lớn" });
+});
 app.use(morgan("dev", {
-  skip: (req) => /^\/api\/auth\/google\/callback\/?(?:\?|$)/i.test(req.originalUrl),
+  skip: (req) => req.path.startsWith("/api/search") || /^\/api\/auth\/google\/callback\/?(?:\?|$)/i.test(req.originalUrl),
 }));
 app.use("/api", async (_req, res, next) => {
   try {
@@ -46,6 +53,8 @@ app.use(
   },
   express.static(fileURLToPath(new URL("./uploads/", import.meta.url))),
 );
+app.use("/api/rooms", rooms);
+app.use("/api/search", search);
 app.use("/api/auth", authRoutes);
 app.use("/api/albums", albumRoutes);
 app.use("/api/artists", artistRoutes);

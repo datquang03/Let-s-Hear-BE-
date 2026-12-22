@@ -73,14 +73,15 @@ test("sessions, comments, replies and reactions", async t => {
   const me = (await call("/auth/me", "GET", a)).data;
   assert.equal(me.isOnline, true);
   assert.ok(!me.password && !me.presence);
-  const { insertedId } = await Song.collection.insertOne({ owner: insertedIds[0] });
-  const second = await Song.collection.insertOne({ owner: insertedIds[1] });
+  const audioFile = "https://test.public.blob.vercel-storage.com/songs/test/sample.mp3";
+  const { insertedId } = await Song.collection.insertOne({ owner: insertedIds[0], audioFile });
+  const second = await Song.collection.insertOne({ owner: insertedIds[1], audioFile });
   const song = "/songs/" + insertedId;
   await t.test("new listeners get a genre or album mix, even with incomplete metadata", async () => {
     const path = "/songs/me/recommendations";
     const ids = [insertedId, second.insertedId];
     const albumId = new mongoose.Types.ObjectId();
-    const unclassified = await Song.collection.insertOne({ title: "Unknown" });
+    const unclassified = await Song.collection.insertOne({ title: "Unknown", audioFile });
     const deleted = await Song.collection.insertOne({ isDeleted: true, genre: "Hidden" });
     const all = (await call(path, "GET", b)).data;
     assert.equal(new Set(all.map(s => s._id)).size, 3);
@@ -246,7 +247,7 @@ test("sessions, comments, replies and reactions", async t => {
   await call(path + "/pin", "PUT", b, { pinned: true });
   await call(path, "DELETE", b, undefined, 204);
   assert.equal((await call(song)).data.commentCount, 0);
-  const third = await Song.collection.insertOne({ title: "Different", genre: "Pop", owner: insertedIds[1], audioFile: "/test.mp3" });
+  const third = await Song.collection.insertOne({ title: "Different", genre: "Pop", owner: insertedIds[1], audioFile });
   const updateLabels = "/songs/" + third.insertedId;
   await call(updateLabels, "PUT", b, { moods: ["unknown"] }, 400);
   const tagged = await call(updateLabels, "PUT", b, { moods: '["happy"]', tags: "Pop, pop, new" });

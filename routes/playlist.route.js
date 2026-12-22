@@ -1,12 +1,14 @@
+import { enrichTracks } from "../service/playable-song.service.js";
 import { Router } from "express";
 import authenticate from "../middlewares/auth.middleware.js";
 import { readSession } from "../service/auth-session.service.js";
 import { createPlaylistCoverToken, readSongBlob, SongBlobError } from "../service/song-blob.service.js";
 import Playlist from "../model/playlist.model.js";
 import User from "../model/user.model.js";
-import Song from "../model/song.model.js";
+import Song, { playable } from "../model/song.model.js";
 import { Saved, removeNotifications, notify } from "../model/social.model.js";
 import { check, id, list, errors } from "./social-utils.js";
+import { availableTracks } from "../service/availability.service.js";
 
 const router = Router();
 const active = { isDeleted: { $ne: true } };
@@ -58,9 +60,14 @@ router.get("/:pid", async (req, res) => {
   const viewer = session && await User.exists({ _id: session.id, isActive: true }) ? session.id : null;
   const data = await Playlist.findOne({ _id: req.pid, ...(viewer ?
     { $or: [{ isPublic: true }, { owner: viewer }] } : { isPublic: true }) })
-    .populate("owner", "username avatar").populate({ path: "songs.song", match: active }).lean();
+    .populate("owner", "username avatar").populate({ path: "songs.song", match: playable }).lean();
   check(data, "Không tìm thấy playlist", 404);
-  data.songs = data.songs.filter(item => item.song);
+  const available = await availableTracks(data.songs.map(item => item.song).filter(Boolean));
+  const tracks = new Map((await enrichTracks(available)).map(song => [String(song._id), song]));
+  data.songs = data.songs.flatMap(item => {
+    const song = tracks.get(String(item.song?._id));
+    return song ? [{ ...item, song }] : [];
+  });
   data.isSaved = !!viewer && !!await Saved.exists({ user: viewer, playlist: req.pid });
   res.json({ data });
 });
@@ -128,11 +135,12 @@ router.put("/:pid/order", owned, async (req, res) => {
   const ids = req.body?.songIds;
   check(Array.isArray(ids) && ids.length <= 500);
   const entries = new Map(data.songs.map(entry => [String(entry.song), entry]));
-  const live = await Song.distinct("_id", { _id: { $in: [...entries.keys()] }, ...active });
+  const tracks = await Song.find({ _id: { $in: [...entries.keys()] }, ...playable }).select("audioFile").lean();
+  const live = (await availableTracks(tracks)).map(s => s._id);
   const order = ids.map(value => String(id(value)));
   check(order.length === live.length && new Set(order).size === live.length &&
     live.every(value => order.includes(String(value))), "Hãy gửi đủ các bài đang có, mỗi bài một lần");
-  data.songs = order.map(key => entries.get(key));
+  data.songs = order.map(key => entries.get(key)).concat(data.songs.filter(e => !order.includes(String(e.song))));
   res.json({ data: await data.save() });
 });
 router.use((error, req, res, next) => {

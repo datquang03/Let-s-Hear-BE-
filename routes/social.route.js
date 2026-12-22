@@ -7,7 +7,9 @@ import Song from "../model/song.model.js";
 import { listFavorites } from "../controller/song.controller.js";
 import { check, id, list, errors } from "./social-utils.js";
 
+import { sessions } from "./playback.route.js";
 const router = Router();
+router.use(sessions);
 const active = { isDeleted: { $ne: true } };
 const fresh = () => ({ expires: { $gt: new Date() } });
 const noCache = (_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); };

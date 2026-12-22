@@ -33,6 +33,8 @@ const songSchema = new mongoose.Schema(
       ref: "Album",
       index: true,
     },
+    discNumber: { type: Number, min: 1, validate: Number.isSafeInteger },
+    trackNumber: { type: Number, min: 1, validate: Number.isSafeInteger },
     genre: {
       type: String,
       default: "",
@@ -66,6 +68,17 @@ const songSchema = new mongoose.Schema(
       },
     },
     durationSeconds: { type: Number, min: 0, default: null },
+    analysis: {
+      version: Number, sampleRate:Number, channels:Number, bitrateKbps:Number,
+      integratedLufs:Number, truePeakDbtp:Number, leadingSilence:Number, trailingSilence:Number,
+    },
+    variants: { type: [new mongoose.Schema({
+      quality: { type:String, enum:["DATA_SAVER","STANDARD","HIGH"] },
+      audioFile:String, bitrateKbps:Number, original:String, analysis: {
+        integratedLufs:Number, truePeakDbtp:Number, sampleRate:Number, channels:Number,
+        leadingSilence:Number, trailingSilence:Number,
+      },
+    },{_id:false})], default:undefined, select:false },
     peaks: { type: [Number], default: [] },
     moods: { type: [String], default: [], index: true },
     tags: { type: [String], default: [], index: true },
@@ -100,6 +113,12 @@ const songSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+songSchema.index({ genre: 1 });
+songSchema.index({ albumId: 1, discNumber: 1, trackNumber: 1, _id: 1 });
+export const playable = {
+  isDeleted: { $ne: true },
+  audioFile: /^(?:\/uploads\/songs\/[\w-]+|https:\/\/[\w-]+\.public\.blob\.vercel-storage\.com\/songs\/[\w-]+\/[\w-]+)\.(?:mp3|aac|mp4|m4a)$/i,
+};
 const Song = mongoose.model("Song", songSchema);
 
 export default Song;
