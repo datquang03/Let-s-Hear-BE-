@@ -12,7 +12,7 @@ function model(name, fields, indexes) {
 export const Notification = model("Notification", {
   recipient: ref("User"), actor: ref("User"), song: ref("Song", false),
   comment: ref("Comment", false), playlist: ref("Playlist", false),
-  type: { type: String, enum: ["reply", "reaction", "playlist_saved", "playlist_shared", "pinned"] },
+  type: { type: String, enum: ["mention", "reply", "reaction", "playlist_saved", "playlist_shared", "pinned"] },
   icon: String, readAt: { type: Date, default: null },
 }, [[{ recipient: 1, createdAt: -1 }], [{ recipient: 1, readAt: 1 }],
   [{ recipient: 1, actor: 1, type: 1, comment: 1, playlist: 1 }, { unique: true }]]);
@@ -38,14 +38,14 @@ export async function notify({ recipient, actor, type, comment, playlist, song, 
     const update = { $setOnInsert: { ...key, song } };
     if (icon !== undefined) update.$set = { icon };
     const result = await Notification.updateOne(key, update, { upsert: true });
-    if (result.upsertedCount || icon !== undefined) await notificationsChanged(recipient);
+    if (result.upsertedCount || icon !== undefined) await notificationsChanged(recipient, result.upsertedId);
   } catch (error) {
     if (error.code !== 11000) console.error("Không thể lưu thông báo", error.name);
   }
 }
 
 export async function removeNotifications(filter) {
-  const recipients = filter.recipient ? [filter.recipient] : await Notification.distinct("recipient", filter);
+  const recipients = await Notification.distinct("recipient", filter);
   const result = await Notification.deleteMany(filter);
-  if (result.deletedCount) await Promise.all(recipients.map(notificationsChanged));
+  if (result.deletedCount) await Promise.all(recipients.map(user => notificationsChanged(user)));
 }

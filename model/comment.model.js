@@ -8,9 +8,12 @@ const schema = new mongoose.Schema({
   parent: { type: ObjectId, ref: "Comment", default: null },
   pinned: { type: Boolean, default: false },
   editedAt: Date,
+  mentions: { type: [new mongoose.Schema({
+    user: { type: ObjectId, ref: "User" }, username: String, start: Number, end: Number,
+  }, { _id: false })], default: [] },
   content: { type: String, trim: true, required: true, maxlength: 2000 },
   reactions: { type: Map, of: { type: String, enum: icons }, default: {} },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 
 schema.index({ song: 1, parent: 1, _id: -1 });
 schema.index({ author: 1, createdAt: -1 });

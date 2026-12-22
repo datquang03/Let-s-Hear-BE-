@@ -8,7 +8,7 @@ import { readSession } from "./auth-session.service.js";
 let io;
 const distributed = process.env.VERCEL === "1";
 const Signal = mongoose.model("NotificationSignal", new mongoose.Schema({
-  room: String, listening: Object,
+  room: String, listening: Object, notificationId: String,
   createdAt: { type: Date, default: Date.now, expires: 300 },
 }));
 
@@ -27,13 +27,16 @@ function socketSession(socket) {
   return { id: claims.sub, key: claims.key, exp: claims.sessionExpiry };
 }
 
-function deliver(room, listening) {
+function deliver(room, listening, notificationId) {
   if (listening) {
     const { recipients, ...payload } = listening;
     return io.to(recipients.map(user => "user:" + user)).emit("room:changed", payload);
   }
   if (room.startsWith("session:")) io.in(room).disconnectSockets(true);
-  else io.to(room).emit("notifications:changed");
+  else {
+    io.to(room).emit("notifications:changed");
+    if (notificationId) io.to(room).emit("notifications:new", { id: notificationId });
+  }
 }
 
 let stream;
@@ -41,7 +44,7 @@ function watchSignals() {
   if (stream) return;
   const watcher = Signal.collection.watch([{ $match: { operationType: "insert" } }]);
   stream = watcher;
-  watcher.on("change", ({ fullDocument }) => deliver(fullDocument.room, fullDocument.listening));
+  watcher.on("change", ({ fullDocument }) => deliver(fullDocument.room, fullDocument.listening, fullDocument.notificationId));
   watcher.on("error", error => {
     console.error("Notification stream", error.name);
     if (stream === watcher) {
@@ -51,13 +54,13 @@ function watchSignals() {
   });
 }
 
-async function publish(room, listening) {
-  if (!distributed) return io && deliver(room, listening);
+async function publish(room, listening, notificationId) {
+  if (!distributed) return io && deliver(room, listening, notificationId);
   try {
-    await Signal.create({ room, listening });
+    await Signal.create({ room, listening, notificationId });
   } catch (error) {
     console.error("Notification signal", error.name);
-    if (io) deliver(room, listening);
+    if (io) deliver(room, listening, notificationId);
   }
 }
 
@@ -106,8 +109,8 @@ export function attachNotifications(server, origin) {
   return io;
 }
 
-export function notificationsChanged(recipient) {
-  return publish("user:" + recipient);
+export function notificationsChanged(recipient, notificationId) {
+  return publish("user:" + recipient, undefined, notificationId?.toString());
 }
 
 export function disconnectSession(key) {

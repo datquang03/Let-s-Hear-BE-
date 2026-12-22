@@ -2,7 +2,8 @@ import express from "express";
 import mongoose from "mongoose";
 import Comment, { icons } from "../model/comment.model.js";
 import Song from "../model/song.model.js";
-import { publicUser } from "../model/user.model.js";
+import { privateApi } from "../middlewares/playback.middleware.js";
+import User, { publicUser } from "../model/user.model.js";
 import authenticate, { isAdmin } from "../middlewares/auth.middleware.js";
 import { removeNotifications, Report, notify } from "../model/social.model.js";
 import { check, errors } from "./social-utils.js";
@@ -74,6 +75,41 @@ async function list(req, res) {
     pagination: { page, limit, total }, icons });
 }
 
+router.get("/mentions", privateApi, async (req,res) => {
+  const q = req.query.q;
+  check(typeof q === "string" && q.trim().length && q.length <= 30);
+  const prefix = q.trim().replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, c => "\\" + c);
+  const data = await User.find({ isActive:true, _id:{ $ne:req.user.id },
+    username:new RegExp("^" + prefix, "i") }).select("username avatar").sort({username:1}).limit(6).lean();
+  res.json({data});
+});
+
+async function resolveMentions(content, actor) {
+  const pattern = /(?<![\p{L}\p{N}_@])@(?:\{([^{}\r\n]{1,30})\}|([\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*))/gu;
+  const matches = [...content.matchAll(pattern)];
+  const names = [...new Set(matches.map(m => m[1] ?? m[2]))];
+  check(names.length <= 5, "Mỗi bình luận chỉ được nhắc tối đa 5 tài khoản");
+  if (!names.length) return [];
+  const users = await User.find({username:{$in:names},isActive:true,_id:{$ne:actor}}).select("username").lean();
+  const ids = new Map(users.map(u=>[u.username,u._id]));
+  return matches.flatMap(m=>{
+    const username = m[1] ?? m[2];
+    const user = ids.get(username);
+    return user ? [{user,username,start:m.index,end:m.index+m[0].length}] : [];
+  });
+}
+
+async function syncMentions(comment, previous, parentAuthor) {
+  const recipients = entries => new Set(entries.map(m => String(m.user)));
+  const before = recipients(previous);
+  const after = recipients(comment.mentions);
+  const event = { actor:comment.author, type:"mention", song:comment.song, comment:comment._id };
+  const removed = [...before].filter(uid=>!after.has(uid));
+  if (removed.length) await removeNotifications({...event,recipient:{$in:removed}});
+  await Promise.all([...after].filter(uid=>!before.has(uid) && uid!==String(parentAuthor))
+    .map(recipient=>notify({...event,recipient})));
+}
+
 async function create(req, res) {
   const content = req.body?.content;
   if (typeof content !== "string" || !content.trim() || content.trim().length > 2000) {
@@ -82,10 +118,12 @@ async function create(req, res) {
   const recent = await Comment.countDocuments({ author: req.user.id,
     createdAt: { $gte: new Date(Date.now() - 60000) } });
   check(recent < 10, "Bạn bình luận quá nhanh, vui lòng thử lại sau", 429);
-  const comment = await Comment.create({ content, author: req.user.id,
+  const mentions = await resolveMentions(content.trim(),req.user.id);
+  const comment = await Comment.create({ content, mentions, author: req.user.id,
     song: req.songId, parent: req.params.commentId ?? null });
   if (req.parentAuthor) await notify({ actor: req.user.id, recipient: req.parentAuthor,
     type: "reply", song: req.songId, comment: comment._id });
+  await syncMentions(comment, [], req.parentAuthor);
   await comment.populate(author);
   res.status(201).json({ data: present(comment.toObject({ flattenMaps: true }), req.user.id) });
 }
@@ -119,14 +157,20 @@ router.post("/:commentId/replies", authenticate, checkParent, create);
 router.put("/:commentId/reaction", authenticate, react);
 router.delete("/:commentId/reaction", authenticate, react);
 const target = req => ({ _id: req.params.commentId, song: req.songId });
-router.patch("/:commentId", authenticate, async (req, res) => {
+router.patch("/:commentId", privateApi, async (req, res) => {
   const content = req.body?.content;
   check(typeof content === "string" && content.trim() && content.trim().length <= 2000);
-  const comment = await Comment.findOneAndUpdate({ ...target(req), author: req.user.id },
-    { content: content.trim(), editedAt: new Date() }, { returnDocument: "after" });
+  const comment = await Comment.findOne({ ...target(req), author: req.user.id });
   if (!comment) return missing(res);
-  const { _id, editedAt } = comment;
-  res.json({ data: { _id, content: comment.content, editedAt } });
+  const previous = [...comment.mentions];
+  const parent = comment.parent && await Comment.findById(comment.parent).select("author").lean();
+  comment.content = content.trim();
+  comment.mentions = await resolveMentions(comment.content,req.user.id);
+  comment.editedAt = new Date();
+  await comment.save();
+  await syncMentions(comment,previous,parent?.author);
+  const { _id, editedAt, mentions } = comment;
+  res.json({ data: { _id, content: comment.content, editedAt, mentions } });
 });
 router.delete("/:commentId", authenticate, async (req, res) => {
   const comment = await Comment.findOneAndDelete({ ...target(req),

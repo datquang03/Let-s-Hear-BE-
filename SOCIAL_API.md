@@ -106,7 +106,7 @@ quay lại tab. Các bài đã đưa vào hàng đợi của người xem vẫn 
 ## Bình luận
 
 `GET /api/songs/:id` trả thêm `data.commentCount` gồm cả phản hồi.
-Các đường dẫn dưới đây nối sau `/api/songs/:id/comments`. GET cho phép khách đọc.
+Các đường dẫn dưới đây nối sau `/api/songs/:id/comments`. Khách đọc được bình luận và phản hồi.
 Các thao tác khác yêu cầu đăng nhập và sử dụng JSON.
 
 | Method | Đường dẫn nối thêm | Nội dung |
@@ -117,6 +117,14 @@ Các thao tác khác yêu cầu đăng nhập và sử dụng JSON.
 | POST | `/:commentId/replies` | `{"content":"Mình cũng thích đoạn đó."}` |
 | PUT | `/:commentId/reaction` | `{"icon":"❤️"}` để đặt hoặc đổi cảm xúc |
 | DELETE | `/:commentId/reaction` | Gỡ cảm xúc của mình |
+| GET | `/mentions?q=an` | Cần đăng nhập. Tìm theo đầu username, 1–30 ký tự, trả tối đa 6 tài khoản đang hoạt động ngoài bản thân, gồm _id, username, avatar. |
+
+Trong bình luận, phản hồi và chỉnh sửa, nhập `@username` hoặc `@{Tên có khoảng trắng}`.
+Chọn từ gợi ý để khớp chính xác chữ hoa thường. Tối đa 5 tên khác nhau mỗi bình luận.
+Server tự phân tích content và trả `mentions` chứa các mục `{user, username, start, end}`.
+Vị trí theo chuỗi JavaScript đã trim, dùng content.slice(start, end). Một người được
+nhắc nhiều lần chỉ nhận một thông báo. Tác giả bình luận gốc đã nhận reply sẽ không
+nhận thêm mention cho cùng phản hồi. Gỡ tag khi sửa sẽ xóa thông báo mention tương ứng.
 
 Nội dung từ 1 đến 2000 ký tự sau khi bỏ khoảng trắng hai đầu. Hiển thị dưới
 dạng văn bản thuần. Chỉ trả lời bình luận gốc. Có thể thả cảm xúc cho cả
@@ -256,7 +264,7 @@ nhạc theo thời gian thực.
 | `DELETE /notifications/:nid` | `notificationApi.remove(nid)` |
 
 Thông báo có `_id, type, actor, createdAt, readAt` và các ID liên quan.
-`readAt === null` nghĩa là chưa đọc. `reply, reaction, pinned` mở
+`readAt === null` nghĩa là chưa đọc. `reply, reaction, pinned, mention` mở
 `/songs/{song}#song-comments`. `playlist_shared, playlist_saved` mở
 `/playlists/{playlist}`. Kiểm tra `actor?.username` nếu tài khoản đã bị xóa.
 Không tự thông báo cho chính mình. Sự kiện cùng loại, cùng người gửi, người
@@ -279,6 +287,11 @@ không kèm dữ liệu tới các tab của người nhận. Chuông tải lạ
 danh sách đang mở khi nhận sự kiện hoặc kết nối lại. Khi tab hiển thị, chuông
 kiểm tra qua REST mỗi 30 giây ở production hoặc khi mất kết nối ở local.
 Đăng xuất ngắt socket của phiên đó.
+
+Chỉ khi tạo bản ghi thông báo mới, server gửi thêm `notifications:new` với `{id}`.
+FE phát chuông ngắn sau khi trình duyệt cho phép âm thanh qua tương tác của người dùng.
+Nút Âm báo trong hộp thông báo lưu lựa chọn riêng cho từng tài khoản trên trình duyệt.
+Các thông báo đến trong vòng 1,2 giây dùng chung một tiếng chuông.
 
 Khi `VERCEL=1`, các instance dùng chung MongoDB Change Streams trên collection
 `notificationsignals` với chỉ mục TTL 5 phút. Cần MongoDB replica set hoặc
