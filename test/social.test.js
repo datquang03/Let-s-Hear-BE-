@@ -249,6 +249,9 @@ test("sessions, comments, replies and reactions", async t => {
   assert.equal((await call(song)).data.commentCount, 0);
   const third = await Song.collection.insertOne({ title: "Different", genre: "Pop", owner: insertedIds[1], audioFile });
   const updateLabels = "/songs/" + third.insertedId;
+  const tags = Array.from({ length: 100 }, (_, i) => "tag-" + i);
+  assert.deepEqual((await call(updateLabels, "PUT", b, { tags })).data.tags, tags);
+  await call(updateLabels, "PUT", b, { tags: [...tags, "extra"] }, 400);
   await call(updateLabels, "PUT", b, { moods: ["unknown"] }, 400);
   const tagged = await call(updateLabels, "PUT", b, { moods: '["happy"]', tags: "Pop, pop, new" });
   assert.deepEqual(tagged.data.tags, ["pop", "new"]);

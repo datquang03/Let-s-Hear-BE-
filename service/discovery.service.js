@@ -14,7 +14,7 @@ export function labels(value, field) {
       try { value = JSON.parse(value); } catch { return null; }
     } else value = value.trim() ? value.split(",") : [];
   }
-  if (!Array.isArray(value) || value.length > (field === "moods" ? 8 : 15) ||
+  if (!Array.isArray(value) || value.length > (field === "moods" ? 8 : 100) ||
       value.some(v => typeof v !== "string")) return null;
   const result = value.map(v => v.trim().normalize("NFC").toLowerCase());
   if (result.some(v => !v || v.length > 40 || (field === "moods" && !moods.includes(v)))) return null;
