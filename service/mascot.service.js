@@ -32,11 +32,13 @@ function safe(text) {
 export async function answer(question, config, signal=AbortSignal.timeout(7000), context={}) {
   allowed(question && safe(question));
   const {endpoint,key,model,moderator}=config;
+  const openAI=new URL(endpoint).origin==="https://api.openai.com";
   async function complete(system, input, engine, tokens) {
+    const options=openAI ? {max_completion_tokens:tokens,store:false} : {max_tokens:tokens};
     const response=await fetch(endpoint,{
       method:"POST",redirect:"error",signal,
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},
-      body:JSON.stringify({model:engine,max_tokens:tokens,messages:[
+      body:JSON.stringify({model:engine,...options,messages:[
         {role:"system",content:system},{role:"user",content:JSON.stringify(input)}
       ]})
     });
