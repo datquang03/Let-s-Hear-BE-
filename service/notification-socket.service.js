@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import User from "../model/user.model.js";
+import { deliverChat } from "./room-chat.service.js";
 import { readSession } from "./auth-session.service.js";
 
 let io;
@@ -28,6 +29,9 @@ function socketSession(socket) {
 }
 
 function deliver(room, listening, notificationId) {
+  if (room === "chat") {
+    return deliverChat(io, listening).catch(error => console.error("Chat signal", error.name));
+  }
   if (listening) {
     const { recipients, ...payload } = listening;
     return io.to(recipients.map(user => "user:" + user)).emit("room:changed", payload);
@@ -115,6 +119,10 @@ export function notificationsChanged(recipient, notificationId) {
 
 export function disconnectSession(key) {
   return publish("session:" + key);
+}
+
+export function chatChanged(signal) {
+  return publish("chat", signal);
 }
 
 export function roomChanged(room, recipients, action, reaction) {

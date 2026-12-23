@@ -96,11 +96,13 @@ GET tìm kiếm không tạo lịch sử. POST cùng từ khóa chuẩn hóa c�
 
 ## 3. Listen Together
 
+Xem [ROOM_CHAT_API.md](./ROOM_CHAT_API.md) để tích hợp lịch sử chat, bong bóng tin nhắn, trả lời, cảm xúc và trạng thái đang nhập. Chat dùng chung socket, có quota riêng và không thay đổi version của player.
+
 ### Tạo và tham gia
 
 | Method và URL | Body và kết quả |
 |---|---|
-|POST /api/rooms|{} hoặc songId. 201 trả trạng thái phòng, ban đầu pause.|
+|POST /api/rooms|{} hoặc songId hoặc albumId kèm songIds tùy chọn. 201 trả trạng thái phòng, ban đầu pause.|
 |GET /api/rooms|200 trả data là mảng tối đa 30 phòng đang tham gia, mỗi phần tử có _id, host, expires, updatedAt.|
 |GET /api/rooms/:roomId|200 trả trạng thái cho thành viên.|
 |POST /api/rooms/:roomId/join|Bắt buộc invite 32 ký tự base64url. 200 trả trạng thái. Tham gia lại với mã còn hạn không thêm trùng thành viên.|
@@ -146,10 +148,12 @@ POST /api/rooms/:roomId/commands. Mỗi lệnh dùng version của trạng thái
 | action | Quyền | Trường bổ sung và hành vi |
 |---|---|---|
 |ADD|Thành viên|songId, nối vào cuối. Bài đầu tiên ở trạng thái pause.|
+|ADD_ALBUM|Thành viên|albumId, tùy chọn songIds. Nối cả nhóm bài khả dụng vào cuối hàng đợi.|
+|REORDER_ALBUM|Host|albumBatchId và itemIds của toàn bộ bài đang chờ trong nhóm, theo thứ tự mới.|
 |VOTE, UNVOTE|Thành viên|itemId của mục chờ. Mỗi người một phiếu mỗi mục.|
 |PLAY, PAUSE|Host|position bằng giây thực tại thời điểm bấm, từ 0 đến thời lượng hoặc 86400 khi chưa biết thời lượng.|
 |SEEK|Host|position như trên, giữ nguyên trạng thái playing.|
-|NEXT|Host|Bỏ bài hiện tại, chọn mục nhiều phiếu nhất. Hòa phiếu chọn mục tới trước. Giữ playing nếu còn bài.|
+|NEXT|Host|Bỏ bài hiện tại, chọn mục nhiều phiếu nhất trong các bài lẻ và bài chờ đầu tiên của mỗi nhóm album. Hòa phiếu chọn mục tới trước. Giữ playing nếu còn bài.|
 |REMOVE|Host|itemId, xóa đúng mục. Xóa bài hiện tại đưa mục đầu còn lại về pause ở giây 0.|
 |TRANSFER|Host|userId của thành viên khác đang hoạt động, đổi host và mã mời.|
 |KICK|Host|userId của thành viên khác, thu hồi quyền và đổi mã mời.|
@@ -188,6 +192,36 @@ Phản ứng qua POST /api/rooms/:roomId/reactions. Chỉ chấp nhận ❤️ �
 ```json
 {"emoji":"🎵"}
 ```
+
+### Thêm và sắp xếp album trong phòng
+
+Tạo phòng bắt đầu bằng album qua POST /api/rooms. Chỉ gửi một trong hai trường albumId và songId.
+
+```json
+{"albumId":"650000000000000000000021"}
+```
+
+Trong phòng có sẵn, gửi POST /api/rooms/:roomId/commands. Dùng version hiện tại của phòng. Lệnh thành công trả 200 với trạng thái phòng mới và phát room:changed có action tương ứng.
+
+```json
+{"action":"ADD_ALBUM","version":5,"albumId":"650000000000000000000021"}
+```
+
+- Server lấy bài theo discNumber, trackNumber và _id tăng dần, bỏ bài đã xóa hoặc không khả dụng. Có thể gửi thêm songIds là mảng đầy đủ ID bài khả dụng theo thứ tự mong muốn, kể cả khi tạo phòng. Bỏ songIds để dùng thứ tự gốc.
+- Hàng đợi tối đa 100 mục tính cả bài hiện tại. Nếu không đủ chỗ, album không có bài khả dụng hoặc vượt giới hạn xử lý 500 ứng viên, server trả 409 và giữ nguyên queue. Album không tồn tại hoặc đã xóa trả 404.
+- Mỗi lần thêm sinh albumBatchId mới. Dùng mã này để nhóm các mục trên FE, kể cả khi thêm cùng album nhiều lần. Bài lẻ không có albumBatchId. Ví dụ một mục trong data.queue
+
+```json
+{"_id":"650000000000000000000061","song":"650000000000000000000001","addedBy":"650000000000000000000051","votes":[],"albumId":"650000000000000000000021","albumBatchId":"650000000000000000000070"}
+```
+
+Khi host kéo thả, lấy data.queue.slice(1), lọc đúng albumBatchId, gửi tất cả _id của các mục chờ thuộc nhóm theo thứ tự mới. itemIds dùng ID mục queue, không dùng ID bài hát. Ví dụ đảo hai mục
+
+```json
+{"action":"REORDER_ALBUM","version":6,"albumBatchId":"650000000000000000000070","itemIds":["650000000000000000000062","650000000000000000000061"]}
+```
+
+Không cho kéo bài hiện tại. Giữ nguyên vị trí phát, người thêm, phiếu bầu và các mục ngoài nhóm. 400 khi thiếu, trùng hoặc lẫn mục khác nhóm, 403 nếu không phải host, 404 nếu nhóm không còn mục chờ, 409 nếu version cũ. Tải lại phòng trước khi thử lại sau xung đột. Không gọi API reorder album quản trị. Phiếu của các bài sau trong nhóm được giữ cho đến khi bài đó đứng đầu nhóm chờ. Bài lẻ hoặc nhóm khác có thể xen vào nếu nhiều phiếu hơn.
 
 ### Socket.IO và khôi phục đồng bộ
 
