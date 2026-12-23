@@ -25,6 +25,25 @@ import Song from "../model/song.model.js";
 import Artist from "../model/artist.model.js";
 import { answer, rayConfig } from "../service/mascot.service.js";
 
+test("RAY classifies provider failures without forwarding private details",async t=>{
+  const config={endpoint:"https://api.openai.com/v1/chat/completions",key:"fixture",
+    model:"gpt-5.4",moderator:"gpt-5.4-mini"};
+  let response;
+  t.mock.method(global,"fetch",async(_,opts)=>{
+    assert.equal(JSON.parse(opts.body).reasoning_effort,"none");
+    return response;
+  });
+  for (const [status,code,expected] of [
+    [401,"invalid_api_key","AUTH"],[429,"insufficient_quota","QUOTA"],
+    [429,"credit_balance_exhausted","QUOTA"],[429,"rate_limit_exceeded","RATE_LIMIT"],
+    [404,"model_not_found","MODEL"],[400,"invalid_parameter","REQUEST"]
+  ]) {
+    response=Response.json({error:{code,message:"private details"}},{status});
+    await assert.rejects(answer("Jazz?",config),{httpStatus:503,apiCode:"RAY_PROVIDER_"+expected,
+      message:"RAY tạm thời không khả dụng"});
+  }
+});
+
 test("Live Room V4",async t=>{
   const db = process.env.VERCEL==="1" ? await MongoMemoryReplSet.create({replSet:{count:1}}) : await MongoMemoryServer.create();
   const server=express().use(express.json()).use("/rooms",rooms).use("/auth",auth).listen(0,"127.0.0.1");
@@ -156,7 +175,7 @@ test("Live Room V4",async t=>{
     reply=async()=>({message:"OK",roomId:"fake"});
     await assert.rejects(answer("Music?",rayConfig()),{httpStatus:503});
     reply=signal=>delay(500,"Late",{signal});
-    await assert.rejects(answer("Music?",rayConfig(),AbortSignal.timeout(20)),{name:"AbortError"});
+    await assert.rejects(answer("Music?",rayConfig(),AbortSignal.timeout(20)),{name:"TimeoutError"});
     await Room.deleteOne({_id:room.id});
   });
 

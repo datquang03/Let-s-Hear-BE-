@@ -57,7 +57,8 @@ router.post("/mascot/ask",guard,async(req,res)=>{
     res.json({data:await askRay(req,limit,publishMascot)});
   } catch (error) {
     if (error.httpStatus) throw error;
-    res.status(503).json({message:"RAY tạm thời không khả dụng"});
+    const code=["TimeoutError","AbortError"].includes(error.name) ? "RAY_TIMEOUT" : "RAY_INTERNAL";
+    res.status(503).json({message:"RAY tạm thời không khả dụng",code});
   }
 });
 

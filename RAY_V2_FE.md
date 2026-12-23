@@ -164,6 +164,20 @@ Nếu người dùng chủ động thử lại trong thời hạn tin, dùng đ�
 
 Socket có thể tới trước HTTP hoặc sau timeout. Payload không có `messageId`, vì vậy đừng coi sự kiện bất kỳ là câu trả lời cho request đang chờ. Dùng HTTP để kết thúc trạng thái chờ. Khi lỗi, ưu tiên trạng thái cục bộ hoặc thông báo riêng, tránh tạo thêm một câu trả lời công khai.
 
+### Chẩn đoán 503
+
+Đọc trường `code` bên cạnh `message` trong JSON lỗi. FE giữ fallback cục bộ. Khi báo lỗi cho backend chỉ cần gửi mã, không đính kèm khóa, cookie hay nội dung câu hỏi.
+
+| Mã | Kiểm tra phía backend |
+|---|---|
+| `RAY_NOT_CONFIGURED` | Biến môi trường trên đúng máy chạy API, khởi động lại sau khi đổi cấu hình. |
+| `RAY_PROVIDER_AUTH`, `RAY_PROVIDER_ACCESS` | Khóa, quyền truy cập dự án và mô hình. |
+| `RAY_PROVIDER_QUOTA`, `RAY_PROVIDER_RATE_LIMIT` | Hạn mức thanh toán hoặc tốc độ gọi nhà cung cấp. |
+| `RAY_PROVIDER_MODEL`, `RAY_PROVIDER_ENDPOINT`, `RAY_PROVIDER_REQUEST` | Tên hai model, URL và tham số API. |
+| `RAY_TIMEOUT`, `RAY_PROVIDER_TIMEOUT`, `RAY_PROVIDER_NETWORK`, `RAY_PROVIDER_ERROR` | Độ trễ và kết nối đến nhà cung cấp. |
+| `RAY_INVALID_RESPONSE`, `RAY_INVALID_VERDICT`, `RAY_TOKEN_LIMIT` | Định dạng đầu ra, kết quả kiểm duyệt hoặc giới hạn token. |
+| `RAY_TRACK_CHANGED`, `RAY_INTERNAL` | Ngữ cảnh nhạc đã đổi hoặc lỗi khác trong backend. |
+
 ## 6. Checklist nghiệm thu với hai tài khoản
 
 - [ ] Cờ tắt hoặc thiếu vẫn gửi chat bình thường, không có POST ask.
