@@ -1,3 +1,5 @@
+import {partitioned} from "../config/database-manager.js";
+import {combinedStats} from "../service/history-store.js";
 import Album, { ACTIVE_ALBUM_FILTER } from "../model/album.model.js";
 import Artist from "../model/artist.model.js";
 import ListeningHistory from "../model/listeningHistory.model.js";
@@ -34,7 +36,7 @@ const songLookup = {
 };
 
 const getListeningStats = (from, to, limit) =>
-  ListeningHistory.aggregate([
+  partitioned() ? combinedStats(from,to,limit,TIME_ZONE) : ListeningHistory.aggregate([
     { $match: { listenedAt: { $gte: from, $lt: to } } },
     {
       $facet: {

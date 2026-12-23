@@ -1,3 +1,5 @@
+import {r2Origin,vercelOrigin} from "../config/media-origins.js";
+import {selectStorage,signR2,storageMode,vercelReady} from "./storage-manager.js";
 import { randomUUID } from "node:crypto";
 import { access, mkdtemp, rmdir, unlink } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
@@ -24,7 +26,7 @@ const media = {
 };
 
 export const songBlobEnabled = () =>
-  Boolean(process.env.BLOB_READ_WRITE_TOKEN && process.env.SONG_BLOB_ORIGIN);
+  storageMode()!=="vercel" || vercelReady();
 
 export const createSongUploadToken = (req, res) =>
   issueUploadToken(req, res, req.body?.kind === "playlistCover" ? null : req.body?.kind);
@@ -42,17 +44,25 @@ async function issueUploadToken(req, res, kind) {
   if (!contentType) {
     return res.status(400).json({ message: "Định dạng tệp tải lên không hợp lệ" });
   }
+  const size=req.body?.size;
+  if ((size!==undefined || storageMode()!=="vercel") &&
+      (!Number.isSafeInteger(size) || size<1 || size>config.limit)) {
+    return res.status(400).json({message:"Dung lượng tệp không hợp lệ. Hãy tải lại trang và thử lại."});
+  }
+  res.set("Cache-Control","private, no-store");
   const pathname = `${config.directory}/${req.user.id}/${randomUUID()}.${extension}`;
   try {
+    const provider=await selectStorage(size);
+    if (provider==="r2") return res.json({data:await signR2(pathname,contentType,size)});
     const token = await generateClientTokenFromReadWriteToken({
       pathname,
       allowedContentTypes: [contentType],
-      maximumSizeInBytes: config.limit,
+      maximumSizeInBytes: size ?? config.limit,
       addRandomSuffix: false,
       allowOverwrite: false,
       validUntil: Date.now() + 15 * 60_000,
     });
-    return res.json({ data: { pathname, token, contentType } });
+    return res.json({ data: { provider, pathname, token, contentType } });
   } catch (error) {
     console.error("Không thể cấp quyền upload Blob", { name: error.name });
     return res.status(503).json({ message: "Không thể cấp quyền tải tệp lên" });
@@ -62,15 +72,12 @@ async function issueUploadToken(req, res, kind) {
 export const readSongBlob = async (value, kind, userId) => {
   const isCover = kind === "cover" || kind === "playlistCover";
   const label = isCover ? "Ảnh bìa" : "Tệp nhạc";
-  const config = media[kind];
-  const origin = URL.parse(process.env.SONG_BLOB_ORIGIN?.trim() ?? "");
-  if (!songBlobEnabled() || origin?.protocol !== "https:" ||
-      !origin.hostname.endsWith(".public.blob.vercel-storage.com")) {
-    throw new SongBlobError(503, "SONG_BLOB_ORIGIN chưa được cấu hình đúng trên backend");
-  }
+  const config = Object.hasOwn(media,kind) ? media[kind] : null;
+  const origins=[vercelOrigin(),r2Origin()].filter(Boolean);
+  if (!origins.length) throw new SongBlobError(503,"Chưa cấu hình kho lưu trữ");
   const url = typeof value === "string" ? URL.parse(value) : null;
-  if (!url || url.origin !== origin.origin || url.username || url.password || url.search || url.hash) {
-    throw new SongBlobError(400, `${label} không thuộc kho Blob được cấu hình trên backend`);
+  if (!url || !origins.includes(url.origin) || url.username || url.password || url.search || url.hash) {
+    throw new SongBlobError(400, `${label} không thuộc kho lưu trữ được cấu hình trên backend`);
   }
   const [, directory, owner, filename, ...extra] = url.pathname.split("/");
   const format = filename?.split(".").at(-1);
@@ -90,14 +97,14 @@ export const readSongBlob = async (value, kind, userId) => {
       signal: AbortSignal.timeout(25_000),
     });
   } catch {
-    throw new SongBlobError(502, `Backend chưa đọc được ${label.toLowerCase()} từ Blob`);
+    throw new SongBlobError(502, `Backend chưa đọc được ${label.toLowerCase()} từ kho lưu trữ`);
   }
   try {
     if (response.status === 404) {
-      throw new SongBlobError(400, `${label} chưa có trên Blob hoặc đã bị xóa`);
+      throw new SongBlobError(400, `${label} chưa có trên kho lưu trữ hoặc đã bị xóa`);
     }
     if (!response.ok) {
-      throw new SongBlobError(502, `Blob không trả được ${label.toLowerCase()} (HTTP ${response.status})`);
+      throw new SongBlobError(502, `Kho lưu trữ không trả được ${label.toLowerCase()} (HTTP ${response.status})`);
     }
     const size = Number(response.headers.get("content-length"));
     const mimeType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -105,10 +112,10 @@ export const readSongBlob = async (value, kind, userId) => {
       (format === "m4a" && ["audio/x-m4a", "audio/m4a"].includes(mimeType)) ||
       (format === "mp4" && mimeType === "audio/mp4");
     if (!Number.isSafeInteger(size) || size < 1 || size > config.limit || !validType) {
-      throw new SongBlobError(400, `${label} trên Blob có dung lượng hoặc định dạng không hợp lệ`);
+      throw new SongBlobError(400, `${label} trên kho lưu trữ có dung lượng hoặc định dạng không hợp lệ`);
     }
     if (isCover) return { coverImage: url.href };
-    if (!response.body) throw new SongBlobError(502, "Blob không trả nội dung tệp nhạc");
+    if (!response.body) throw new SongBlobError(502, "Kho lưu trữ không trả nội dung tệp nhạc");
 
     const directory = await mkdtemp(join(tmpdir(), "song-audio-"));
     const path = join(directory, filename);
@@ -122,7 +129,7 @@ export const readSongBlob = async (value, kind, userId) => {
         },
       });
       await pipeline(response.body, sizeLimit, createWriteStream(path));
-      if (bytes !== size) throw new Error("Tệp nhạc trên Blob tải chưa đầy đủ");
+      if (bytes !== size) throw new Error("Tệp nhạc trên kho lưu trữ tải chưa đầy đủ");
       const waveform = await analyzeSongAudio(path);
       return { audioFile: url.href, format, fileSize: size, ...waveform };
     } finally {
@@ -133,7 +140,7 @@ export const readSongBlob = async (value, kind, userId) => {
     }
   } catch (error) {
     if (error instanceof SongBlobError) throw error;
-    throw new SongBlobError(400, "Không đọc được nội dung MP3, AAC, M4A hoặc MP4 trên Blob");
+    throw new SongBlobError(400, "Không đọc được nội dung MP3, AAC, M4A hoặc MP4 trên kho lưu trữ");
   } finally {
     if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
   }

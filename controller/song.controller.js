@@ -1,3 +1,5 @@
+import {recordListen,partitioned} from "../config/database-manager.js";
+import {countHistory,recentHistory,songCounts,personalInsights} from "../service/history-store.js";
 import { enrichTracks } from "../service/playable-song.service.js";
 import { publicUser } from "../model/user.model.js";
 import Comment from "../model/comment.model.js";
@@ -216,10 +218,7 @@ const getListenCounts = async (songs) => {
   if (songs.length === 0) return songs;
 
   const [counts, tracks] = await Promise.all([
-    ListeningHistory.aggregate([
-      { $match: { song: { $in: songs.map((song) => song._id) } } },
-      { $group: { _id: "$song", totalListens: { $sum: 1 } } },
-    ]),
+    songCounts(songs.map(song=>song._id)),
     enrichTracks(songs),
   ]);
   const countsBySong = new Map(
@@ -955,22 +954,13 @@ export const recordSongListen = async (req, res) => {
       return res.status(404).json({ message: "Bài hát không tồn tại" });
     }
 
-    let alreadyCounted = false;
-    try {
-      await ListeningHistory.create({
-        user: req.user.id,
-        song: songId,
-        playbackId: playbackId.trim(),
-        listenedDuration,
-      });
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-      alreadyCounted = true;
-    }
+    const alreadyCounted=await recordListen({
+      user:req.user.id,song:songId,playbackId:playbackId.trim(),listenedDuration,
+    });
 
     const [totalListens, userListens] = await Promise.all([
-      ListeningHistory.countDocuments({ song: songId }),
-      ListeningHistory.countDocuments({ song: songId, user: req.user.id }),
+      countHistory({ song: songId }),
+      countHistory({ song: songId, user: req.user.id }),
     ]);
     // set hasCounted to true if the playbackId has already been recorded for this user and song
     return res.status(200).json({
@@ -991,13 +981,8 @@ export const getMyListeningHistory = async (req, res) => {
   const filter = { user: req.user.id };
   try {
     const [entries, total] = await Promise.all([
-      ListeningHistory.find(filter)
-        .select("song listenedAt listenedDuration")
-        .sort({ listenedAt: -1, _id: -1 })
-        .skip(pagination.skip)
-        .limit(pagination.limit)
-        .lean(),
-      ListeningHistory.countDocuments(filter),
+      recentHistory(filter,pagination.limit,pagination.skip),
+      countHistory(filter),
     ]);
 
     const songIds = [...new Set(entries.map(({ song }) => String(song)))];
@@ -1031,7 +1016,7 @@ export const getMyListeningInsights = async (req, res) => {
   const cardLimit = 10;
 
   try {
-    const [insights] = await ListeningHistory.aggregate([
+    const [insights] = await (partitioned() ? personalInsights(userId,cardLimit) : ListeningHistory.aggregate([
       { $match: { user: userId } },
       {
         $group: {
@@ -1076,7 +1061,7 @@ export const getMyListeningInsights = async (req, res) => {
           ],
         },
       },
-    ]).collation({ locale: "vi", strength: 2 });
+    ]).collation({ locale: "vi", strength: 2 }));
 
     const recommendedSongs = await recommend(userId, cardLimit);
 
@@ -1117,8 +1102,8 @@ export const getSongListenStats = async (req, res) => {
     }
 
     const [totalListens, userListens] = await Promise.all([
-      ListeningHistory.countDocuments({ song: songId }),
-      ListeningHistory.countDocuments({ song: songId, user: req.user.id }),
+      countHistory({ song: songId }),
+      countHistory({ song: songId, user: req.user.id }),
     ]);
     return res.status(200).json({ data: { totalListens, userListens } });
   } catch (error) {

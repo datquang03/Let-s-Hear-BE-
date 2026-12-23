@@ -1,3 +1,4 @@
+import {storageMode} from "../service/storage-manager.js";
 import audio from "./audio.route.js";
 import express from "express";
 import comments from "./comment.route.js";
@@ -51,7 +52,7 @@ router.get("/me/recommendations", authenticate, async (req, res) => {
   res.json({ data: await recommend(req.user.id, paging(req).limit) });
 }, errors);
 router.get("/upload-mode", authenticate, isAdmin, (_req, res) =>
-  res.json({ data: { blob: songBlobEnabled(), vercel: process.env.VERCEL === "1" } }),
+  res.json({ data: { blob: songBlobEnabled(), storage:storageMode(), vercel: process.env.VERCEL === "1" } }),
 );
 router.post("/upload-token", authenticate, isAdmin, createSongUploadToken);
 router.post("/", authenticate, isAdmin, uploadSongAudio, createSong);

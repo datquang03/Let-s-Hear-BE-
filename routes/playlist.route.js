@@ -1,3 +1,4 @@
+import {r2Origin} from "../config/media-origins.js";
 import { enrichTracks } from "../service/playable-song.service.js";
 import { Router } from "express";
 import authenticate from "../middlewares/auth.middleware.js";
@@ -42,6 +43,7 @@ async function fields(req) {
     result.coverImage = body.blobCoverUrl;
   }
   if (Object.hasOwn(body, "blobCoverUrl") ||
+      (r2Origin() && URL.parse(result.coverImage ?? "")?.origin===r2Origin()) ||
       URL.parse(result.coverImage ?? "")?.hostname.endsWith(".blob.vercel-storage.com")) {
     const image = await readSongBlob(result.coverImage, "playlistCover", req.user.id);
     result.coverImage = image.coverImage;

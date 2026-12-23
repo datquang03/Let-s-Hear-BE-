@@ -1,3 +1,5 @@
+import {partitioned} from "../config/database-manager.js";
+import {songCounts} from "../service/history-store.js";
 import mongoose from "mongoose";
 import Artist, { ARTIST_PROFILE_TEXT } from "../model/artist.model.js";
 import ListeningHistory from "../model/listeningHistory.model.js";
@@ -16,7 +18,18 @@ const artistData = (artist) => ({
   ...Object.fromEntries(artistFields.split(" ").map((field) => [field, artist[field] ?? null])),
 });
 
-const getPopularSongs = (artist) => Song.aggregate([
+async function popularAcrossClusters(artist) {
+  const filter={artistId:artist._id,isDeleted:{$ne:true}};
+  const counts=await songCounts(await Song.distinct("_id",filter));
+  const top=counts.sort((a,b)=>b.totalListens-a.totalListens || String(a._id).localeCompare(String(b._id))).slice(0,10);
+  const songs=await Song.find({...filter,_id:{$in:top.map(r=>r._id)}}).select("-isDeleted -deleteAt").lean();
+  return top.flatMap(row=>{
+    const song=songs.find(s=>s._id.equals(row._id));
+    return song?[{...song,totalListens:row.totalListens}]:[];
+  });
+}
+
+const getPopularSongs = (artist) => (partitioned() ? popularAcrossClusters(artist) : Song.aggregate([
   { $match: { artistId: artist._id, isDeleted: { $ne: true } } },
   {
     $lookup: {
@@ -32,7 +45,7 @@ const getPopularSongs = (artist) => Song.aggregate([
   { $limit: 10 },
   { $set: { totalListens: "$listens.total" } },
   { $project: { isDeleted: 0, deleteAt: 0, listens: 0 } },
-]).then((songs) => songs.map((song) => ({
+])).then((songs) => songs.map((song) => ({
   ...song,
   artist: artist.name,
   artistDetails: { _id: artist._id, name: artist.name, avatar: artist.avatar },

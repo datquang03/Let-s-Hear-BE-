@@ -48,6 +48,12 @@ test("multipart and Blob audio decode for MP3, AAC, M4A and MP4", async t => {
     }));
     const url = origin + "/songs/owner/12345678-1234-4123-8123-123456789abc." + ext;
     const blob = await readSongBlob(url, "audio", "owner");
+    if (ext==="mp3") {
+      process.env.R2_PUBLIC_ORIGIN="https://media.example.org";
+      const r2=await readSongBlob(url.replace(origin,process.env.R2_PUBLIC_ORIGIN),"audio","owner");
+      assert.deepEqual(r2.peaks,blob.peaks);
+      assert.equal(r2.fileSize,bytes.length);
+    }
     mock.mock.restore();
     assert.equal(blob.format, ext);
     assert.deepEqual(blob.peaks, local.peaks);

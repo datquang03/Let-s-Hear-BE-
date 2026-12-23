@@ -1,5 +1,5 @@
 import Song, { playable } from "../model/song.model.js";
-import History from "../model/listeningHistory.model.js";
+import {recentHistory} from "../service/history-store.js";
 import Favorite from "../model/favorite.model.js";
 import { Event, Hidden } from "../model/playback.model.js";
 import { availableTracks } from "./availability.service.js";
@@ -38,7 +38,7 @@ function mean(signals, w) {
 
 export async function signalsFor(user) {
   const [history, favorites, events, hidden] = await Promise.all([
-    History.find({ user }).sort({ listenedAt: -1, _id: -1 }).limit(200).select("song listenedAt listenedDuration").lean(),
+    recentHistory({user},200),
     Favorite.find({ user }).sort({ song: -1 }).limit(300).select("song").lean(),
     Event.find({ user, expires: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 }).limit(300).lean(),
     Hidden.find({ user }).sort({ song: -1 }).select("song").limit(400).lean(),
@@ -118,9 +118,8 @@ export async function rank({ source = [], taste, excluded, albumId, current, fil
   for (const k of [...hidden, ...liked]) candidates.delete(String(k));
   const pool = await availableTracks([...candidates.values()], { candidates: true });
   if (!pool.length) return [];
-  const plays = await History.find({ song: { $in: pool.map(s => s._id) },
-    listenedAt: { $gte: new Date(Date.now() - 7 * day) } })
-    .sort({ listenedAt: -1 }).limit(2000).select("song").lean();
+  const plays = await recentHistory({ song: { $in: pool.map(s => s._id) },
+    listenedAt: { $gte: new Date(Date.now() - 7 * day) } },2000);
   const counts = new Map();
   for (const p of plays) counts.set(String(p.song), (counts.get(String(p.song)) || 0) + 1);
   const peak = Math.max(1, ...counts.values());

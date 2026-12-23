@@ -43,8 +43,28 @@ async function checkParent(req, res, next) {
   next();
 }
 
+// Match the newest-first root order and oldest-first reply order used below.
+async function locate(song, value, limit) {
+  if (typeof value !== "string" || !valid(value)) return null;
+  const target = await Comment.findOne({song, _id:value}).select("parent pinned").lean();
+  if (!target) return null;
+  const root = target.parent
+    ? await Comment.findOne({song, _id:target.parent, parent:null}).select("pinned").lean()
+    : target;
+  if (!root) return null;
+  const newer = { _id: { $gt:root._id } };
+  const ahead = root.pinned ? { pinned:true, ...newer }
+    : { $or:[{pinned:true}, {pinned:false,...newer}, ...(root.pinned == null ? [{pinned:null,...newer}] : [])] };
+  const [roots, replies] = await Promise.all([
+    Comment.countDocuments({song,parent:null,...ahead}),
+    target.parent ? Comment.countDocuments({song,parent:root._id,_id:{$lt:target._id}}) : 0,
+  ]);
+  return {rootId:root._id, page:1+Math.floor(roots/limit),
+    replyPage:target.parent ? 1+Math.floor(replies/limit) : null};
+}
+
 async function list(req, res) {
-  const page = Number(req.query.page ?? 1);
+  let page = Number(req.query.page ?? 1);
   const limit = Number(req.query.limit ?? 20);
   if (!Number.isSafeInteger(page) || page < 1 || page > 1000000 ||
       !Number.isInteger(limit) || limit < 1 || limit > 50) {
@@ -52,6 +72,9 @@ async function list(req, res) {
   }
   const filter = { song: req.songId, parent: req.params.commentId ?? null };
   const popular = !filter.parent && req.query.sort === "popular";
+  const focus = !filter.parent && !popular && req.query.focus !== undefined
+    ? await locate(req.songId,req.query.focus,limit) : undefined;
+  if (focus) page = focus.page;
   const offset = (page - 1) * limit;
   const [items, total] = await Promise.all([
     popular ? Comment.aggregate([
@@ -72,7 +95,7 @@ async function list(req, res) {
   const counts = new Map(replies.map(r => [String(r._id), r.count]));
   const viewer = readSession(req)?.id;
   res.json({ data: items.map(c => present(c, viewer, counts.get(String(c._id)))),
-    pagination: { page, limit, total }, icons });
+    pagination: { page, limit, total }, icons, focus });
 }
 
 router.get("/mentions", privateApi, async (req,res) => {

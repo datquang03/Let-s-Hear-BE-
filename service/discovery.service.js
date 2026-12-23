@@ -1,3 +1,5 @@
+import {partitioned} from "../config/database-manager.js";
+import {combinedChart} from "./history-store.js";
 import { signalsFor, personalizedMix } from "./recommendation.service.js";
 import { deliver } from "./playable-song.service.js";
 import { playable } from "../model/song.model.js";
@@ -24,7 +26,7 @@ export function labels(value, field) {
 export async function chart(days, genre, limit) {
   const end = Date.now();
   const boundary = new Date(end - days * day);
-  const rows = await History.aggregate([
+  const rows = partitioned() ? await combinedChart({listenedAt:{$gte:new Date(end-days*day*2),$lte:new Date(end)}},boundary,genre) : await History.aggregate([
     { $match: { listenedAt: { $gte: new Date(end - days * day * 2), $lte: new Date(end) } } },
     { $group: { _id: { song: "$song", user: "$user", current: { $gte: ["$listenedAt", boundary] } },
       plays: { $sum: 1 } } },

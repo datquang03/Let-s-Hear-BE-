@@ -17,6 +17,7 @@ import Favorite from "../model/favorite.model.js";
 import { recommend } from "../service/discovery.service.js";
 import User, { online } from "../model/user.model.js";
 import Song from "../model/song.model.js";
+import Comment from "../model/comment.model.js";
 
 test("presence expires and disabled accounts stay offline", () => {
   assert.equal(online({ presence: [{ until: new Date(0) }] }), false);
@@ -199,6 +200,29 @@ test("sessions, comments, replies and reactions", async t => {
   const reply = (await call(path + "/replies", "POST", b, { content: "hi @alice" }, 201)).data;
   assert.equal(reply.mentions[0].user, String(insertedIds[0]));
   await changed;
+  await t.test("notification opens the tagged reply across both pagination levels", async () => {
+    const notice=(await call("/notifications","GET",a)).data.find(n=>n.type==="reply");
+    assert.equal(notice.comment,reply._id);
+    const rootId=new mongoose.Types.ObjectId(root._id);
+    const extra=Array.from({length:40},(_,index)=>({
+      song:new mongoose.Types.ObjectId(notice.song), author:insertedIds[0],
+      parent:index<20 ? null : rootId, content:"extra", pinned:index===0,
+      ...(index>=20 && {_id:mongoose.Types.ObjectId.createFromTime(index)}),
+    }));
+    const {insertedIds:added}=await Comment.collection.insertMany(extra);
+    try {
+      const result=await call(base+"?focus="+notice.comment);
+      assert.deepEqual(result.focus,{rootId:root._id,page:2,replyPage:2});
+      assert.equal(result.pagination.page,2);
+      assert.equal(result.data[0]._id,root._id);
+      const replies=await call(path+"/replies?page="+result.focus.replyPage);
+      assert.equal(replies.data[0]._id,notice.comment);
+      assert.equal((await call(base+"?focus="+root._id)).focus.replyPage,null);
+      assert.equal((await call("/songs/"+second.insertedId+"/comments?focus="+reply._id)).focus,null);
+    } finally {
+      await Comment.deleteMany({_id:{$in:Object.values(added)}});
+    }
+  });
   await call(base + "/" + reply._id + "/replies", "POST", a, { content: "nested" }, 404);
   await call("/songs/" + second.insertedId + "/comments/" + root._id + "/replies", "GET", a, undefined, 404);
   assert.equal((await call(path + "/replies")).data[0].author.username, "bob");
@@ -278,6 +302,7 @@ test("sessions, comments, replies and reactions", async t => {
   await call("/admin/comment-reports/" + report._id, "PATCH", b, { resolved: true });
   await call(path + "/pin", "PUT", b, { pinned: true });
   await call(path, "DELETE", b, undefined, 204);
+  assert.equal((await call(base+"?focus="+reply._id)).focus,null);
   assert.equal((await call(song)).data.commentCount, 0);
   const third = await Song.collection.insertOne({ title: "Different", genre: "Pop", owner: insertedIds[1], audioFile });
   const updateLabels = "/songs/" + third.insertedId;

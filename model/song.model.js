@@ -1,3 +1,4 @@
+import {playableAudioPattern} from "../config/media-origins.js";
 import mongoose from "mongoose";
 
 export const MAX_LYRICS_LENGTH = 20_000;
@@ -117,7 +118,7 @@ songSchema.index({ genre: 1 });
 songSchema.index({ albumId: 1, discNumber: 1, trackNumber: 1, _id: 1 });
 export const playable = {
   isDeleted: { $ne: true },
-  audioFile: /^(?:\/uploads\/songs\/[\w-]+|https:\/\/[\w-]+\.public\.blob\.vercel-storage\.com\/songs\/[\w-]+\/[\w-]+)\.(?:mp3|aac|mp4|m4a)$/i,
+  get audioFile() { return playableAudioPattern(); },
 };
 const Song = mongoose.model("Song", songSchema);
 

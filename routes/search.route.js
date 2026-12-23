@@ -6,7 +6,7 @@ import Artist from "../model/artist.model.js";
 import Album from "../model/album.model.js";
 import Playlist from "../model/playlist.model.js";
 import Favorite from "../model/favorite.model.js";
-import History from "../model/listeningHistory.model.js";
+import {recentHistory} from "../service/history-store.js";
 import { enrichTracks } from "../service/playable-song.service.js";
 import { availableTracks } from "../service/availability.service.js";
 import { check, errors, id } from "./social-utils.js";
@@ -88,7 +88,7 @@ async function search(req,res,suggest) {
   const [tracks, liked, recent] = await Promise.all([
     enrichTracks(await availableTracks(pool,{candidates:true})),
     Favorite.distinct("song",{user,song:{$in:ids}}),
-    History.find({user}).sort({listenedAt:-1}).limit(100).select("song").lean(),
+    recentHistory({user},100),
   ]);
   const favorites = new Set(liked.map(String)), heard = new Set(recent.map(h=>String(h.song)));
   const ranked = tracks.map(song=>{
