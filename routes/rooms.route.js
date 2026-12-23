@@ -1,5 +1,6 @@
 import { Router } from "express";
 import chat from "./room-chat.route.js";
+import liveSocial from "./live-social.route.js";
 import { randomBytes } from "node:crypto";
 import { Types } from "mongoose";
 import Album, { ACTIVE_ALBUM_FILTER } from "../model/album.model.js";
@@ -8,16 +9,18 @@ import { Room } from "../model/v3.model.js";
 import Song, { playable } from "../model/song.model.js";
 import User from "../model/user.model.js";
 import { availableTracks } from "../service/availability.service.js";
-import { roomChanged } from "../service/notification-socket.service.js";
+import {archiveRoom,saveParty,startParty} from "../service/party-recap.service.js";
+import { publish, roomChanged } from "../service/notification-socket.service.js";
 import { check, errors, id } from "./social-utils.js";
 
 const router = Router();
 const invite = () => randomBytes(24).toString("base64url");
 const expires = () => new Date(Date.now() + 6 * 3600000);
-const live = () => ({ expires: { $gt: new Date() } });
+const live = () => ({ closing:null, expires: { $gt: new Date() } });
 const missing = "Không tìm thấy phòng";
 const capacity = 100;
 router.use("/:roomId/chat", chat);
+router.use("/:roomId", liveSocial);
 router.use(privateApi, (req,res,next)=>{
   check(!Object.keys(req.query).length);
   next();
@@ -99,36 +102,30 @@ router.post("/",async(req,res)=>{
     queue.push({song,addedBy:user});
   }
   check(await Room.countDocuments({...live(),host:user}) < 5,"Đã đủ phòng đang mở",409);
-  const room = await Room.create({host:user,members:[user],invite:invite(),queue,expires:expires()});
+  const room = await Room.create({party:startParty(user),host:user,members:[user],invite:invite(),queue,expires:expires()});
   res.status(201).json({data:view(room,user)});
 });
 router.post("/:roomId/join", async(req,res)=>{
   const user = req.user.id;
   const code = req.body.invite;
   check(typeof code === "string" && /^[\w-]{32}$/.test(code));
-  const room = await Room.findOne({_id:id(req.params.roomId),invite:code,...live()}).select("+invite");
+  const room = await Room.findOne({_id:id(req.params.roomId),invite:code,...live()}).select("+invite +party");
   check(room,missing,404);
   if (!room.members.includes(user)) {
     check(room.members.length < 20,"Phòng đã đầy",409);
     room.members.push(user);
-    await room.save();
+    await saveParty(room,"JOIN");
     await roomChanged(room,room.members,"JOIN");
   }
   res.json({data:view(room,user)});
 });
 router.use("/:roomId",async(req,res,next)=>{
-  const room = await Room.findOne({_id:id(req.params.roomId),members:req.user.id,...live()}).select("+invite");
+  const room = await Room.findOne({_id:id(req.params.roomId),members:req.user.id,...live()}).select("+invite +party");
   check(room,missing,404);
   req.room = room;
   next();
 });
 router.get("/:roomId",(req,res)=>res.json({data:view(req.room,req.user.id)}));
-router.post("/:roomId/reactions",async(req,res)=>{
-  const emoji = req.body.emoji;
-  check(["❤️","🔥","👏","🎵","😂","👍"].includes(emoji));
-  await roomChanged(req.room,req.room.members,"REACTION",{user:req.user.id,emoji});
-  res.sendStatus(204);
-});
 function reset(room,playing=false) {
   room.position=0;
   room.anchor=new Date();
@@ -139,14 +136,14 @@ router.post("/:roomId/commands",async(req,res)=>{
   const user = req.user.id;
   const {action,version,position} = req.body;
   const host = String(room.host) === user;
+  let departing;
   const recipients = room.members.map(String);
   check(Number.isSafeInteger(version) && version>=0);
   check(version===room.__v,"Phòng đã thay đổi",409);
   check(["ADD","ADD_ALBUM","REORDER_ALBUM","REMOVE","VOTE","UNVOTE","PLAY","PAUSE","SEEK","NEXT","TRANSFER","KICK","ROTATE_INVITE","LEAVE","CLOSE"].includes(action));
   check(host || ["ADD","ADD_ALBUM","VOTE","UNVOTE","LEAVE"].includes(action),"Chỉ chủ phòng được thao tác",403);
   if (action === "CLOSE" || (action === "LEAVE" && room.members.length === 1)) {
-    const result = await Room.deleteOne({_id:room._id,__v:version});
-    check(result.deletedCount,"Phòng đã thay đổi",409);
+    await archiveRoom(room._id,publish,version);
     await roomChanged(room,recipients,"CLOSE");
     return res.sendStatus(204);
   }
@@ -190,7 +187,7 @@ router.post("/:roomId/commands",async(req,res)=>{
     room.host=to;
     room.invite=invite();
   } else if (action==="KICK" || action==="LEAVE") {
-    const departing = action==="KICK" ? String(id(req.body.userId)) : user;
+    departing = action==="KICK" ? String(id(req.body.userId)) : user;
     check(room.members.includes(departing) && (action==="LEAVE" || departing!==user));
     room.members.pull(departing);
     for (const item of room.queue) item.votes.pull(departing);
@@ -198,7 +195,7 @@ router.post("/:roomId/commands",async(req,res)=>{
     room.invite=invite();
   } else room.invite=invite();
   room.expires=expires();
-  await room.save();
+  await saveParty(room,action,departing);
   await roomChanged(room,recipients,action);
   if (action==="LEAVE") return res.sendStatus(204);
   res.json({data:view(room,user)});

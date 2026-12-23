@@ -4,7 +4,13 @@ import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import User from "../model/user.model.js";
 import { deliverChat } from "./room-chat.service.js";
+import { Room } from "../model/v3.model.js";
+import { Presence } from "../model/live-room.model.js";
+import { clearSessionPresence, presenceSnapshot, sweepPresence } from "./live-presence.service.js";
 import { readSession } from "./auth-session.service.js";
+
+import {Recap,sweepRecaps} from "./party-recap.service.js";
+import {sweepPolls} from "./room-poll.service.js";
 
 let io;
 const distributed = process.env.VERCEL === "1";
@@ -28,7 +34,25 @@ function socketSession(socket) {
   return { id: claims.sub, key: claims.key, exp: claims.sessionExpiry };
 }
 
+async function deliverSocial(kind, signal) {
+  const { recipients, ...payload } = signal;
+  const room=kind==="recap"
+    ? await Recap.findOne({_id:payload.roomId,expires:{$gt:new Date()}}).select("members").lean()
+    : await Room.findOne({_id:payload.roomId,closing:null,expires:{$gt:new Date()}}).select("members").lean();
+  if (!room) return;
+  const members=new Set(room.members.map(String));
+  if (payload.reaction && !members.has(String(payload.reaction.user))) return;
+  const targets=(recipients??[...members]).filter(uid=>members.has(uid));
+  const active=await User.distinct("_id",{_id:{$in:targets},isActive:true});
+  if (!active.length) return;
+  if (kind==="presence") payload.members=payload.members.filter(m=>members.has(m.userId));
+  io.to(active.map(user=>"user:"+user)).emit(kind==="listening"?"room:changed":"room:"+kind,payload);
+}
+
 function deliver(room, listening, notificationId) {
+  if (room==="poll" || room==="recap" || room==="presence" || (room==="listening" && listening?.action==="REACTION")) {
+    return deliverSocial(room,listening).catch(error=>console.error("Live signal",error.name));
+  }
   if (room === "chat") {
     return deliverChat(io, listening).catch(error => console.error("Chat signal", error.name));
   }
@@ -58,7 +82,7 @@ function watchSignals() {
   });
 }
 
-async function publish(room, listening, notificationId) {
+export async function publish(room, listening, notificationId) {
   if (!distributed) return io && deliver(room, listening, notificationId);
   try {
     await Signal.create({ room, listening, notificationId });
@@ -73,6 +97,26 @@ export function attachNotifications(server, origin) {
     cors: { origin, credentials: true },
     allowRequest: ({ headers }, done) => done(null, !headers.origin || headers.origin === origin),
   });
+  let working=false;
+  const worker=setInterval(async()=>{
+    if (working || mongoose.connection.readyState!==1) return;
+    working=true;
+    try { await sweepPolls(publish); await sweepRecaps(publish); }
+    catch(error) { console.error("Party cleanup",error.name); }
+    finally { working=false; }
+  },1000);
+  worker.unref();
+  server.once("close",()=>clearInterval(worker));
+  let sweeping=false;
+  const timer=setInterval(async()=>{
+    if (sweeping || mongoose.connection.readyState!==1 || !io.of("/").sockets.size) return;
+    sweeping=true;
+    try { await sweepPresence(presenceChanged); }
+    catch (error) { console.error("Presence cleanup",error.name); }
+    finally { sweeping=false; }
+  },5000);
+  timer.unref();
+  server.once("close",()=>clearInterval(timer));
   io.use(async (socket, next) => {
     try {
       const session = socketSession(socket);
@@ -117,15 +161,24 @@ export function notificationsChanged(recipient, notificationId) {
   return publish("user:" + recipient, undefined, notificationId?.toString());
 }
 
-export function disconnectSession(key) {
-  return publish("session:" + key);
+export async function disconnectSession(key) {
+  await publish("session:" + key);
+  await clearSessionPresence(key,presenceChanged);
 }
 
 export function chatChanged(signal) {
   return publish("chat", signal);
 }
 
-export function roomChanged(room, recipients, action, reaction) {
+export function presenceChanged(snapshot) {
+  return publish("presence",{...snapshot,recipients:snapshot.members.map(m=>m.userId)});
+}
+
+export async function roomChanged(room, recipients, action, reaction) {
+  if (action==="CLOSE") await Presence.deleteOne({_id:room._id});
+  if (["KICK","LEAVE","JOIN"].includes(action)) {
+    await presenceSnapshot(room._id,null,presenceChanged);
+  }
   return publish("listening", { recipients: [...new Set(recipients.map(String))],
     roomId: String(room._id), version: room.__v, action, reaction });
 }

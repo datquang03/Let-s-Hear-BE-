@@ -28,6 +28,7 @@ const authenticate = async (req, res, next) => {
     }
     req.user = { id: String(user._id), role: user.role };
     req.sessionKey = payload.key;
+    req.sessionExpiresAt = payload.exp ? payload.exp * 1000 : Infinity;
     return next();
   } catch (error) {
     console.error("Không thể xác thực tài khoản:", error);

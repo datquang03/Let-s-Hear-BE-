@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 
-export function check(condition, message = "Dữ liệu không hợp lệ", status = 400) {
-  if (!condition) throw Object.assign(new Error(message), { httpStatus: status });
+export function check(condition, message = "Dữ liệu không hợp lệ", status = 400, apiCode) {
+  if (!condition) throw Object.assign(new Error(message), { httpStatus: status, apiCode });
 }
 export function id(value) {
   check(typeof value === "string" && mongoose.isObjectIdOrHexString(value), "ID không hợp lệ");
@@ -23,7 +23,7 @@ export async function list(req, res, query, sort = { createdAt: -1, _id: -1 }) {
 }
 export function errors(error, req, res, next) {
   if (res.headersSent) return next(error);
-  if (error.httpStatus) return res.status(error.httpStatus).json({ message: error.message });
+  if (error.httpStatus) return res.status(error.httpStatus).json({ message: error.message, code: error.apiCode });
   if (error.code === 11000 || error.name === "VersionError")
     return res.status(409).json({ message: "Dữ liệu đã thay đổi, hãy tải lại" });
   if (["CastError", "ValidationError"].includes(error.name))

@@ -3,6 +3,7 @@ import authenticate from "../middlewares/auth.middleware.js";
 import { ChatQuota } from "../model/v3.model.js";
 import { changeMessage, emojis, presentMessages, roomForChat } from "../service/room-chat.service.js";
 import { chatChanged } from "../service/notification-socket.service.js";
+import { socialFields } from "../service/room-message.service.js";
 import { check, errors, id } from "./social-utils.js";
 
 const router = Router({mergeParams:true});
@@ -49,7 +50,8 @@ router.post("/",async(req,res)=>{
   check(typeof clientId==="string" && /^[\w-]{8,100}$/.test(clientId),"clientId không hợp lệ");
   check(typeof text==="string" && text.trim().length>=1 && text.trim().length<=500,
     "Tin nhắn phải có từ 1 đến 500 ký tự");
-  return write(req,res,"SEND",{clientId,text:text.trim(),replyTo:replyTo==null?null:id(replyTo)});
+  return write(req,res,"SEND",{clientId,text:text.trim(),replyTo:replyTo==null?null:id(replyTo),
+    ...socialFields(req.body,text.trim())});
 });
 router.post("/typing",async(req,res)=>{
   await roomForChat(req.chatRoomId,req.user.id,false);

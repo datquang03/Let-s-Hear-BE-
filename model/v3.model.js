@@ -11,11 +11,21 @@ search.index({ expires: 1 }, { expireAfterSeconds: 0 });
 export const Search = mongoose.model("SearchEntry", search);
 
 const message = new mongoose.Schema({
+  moment: new mongoose.Schema({ queueItemId:oid, positionMs:Number, songId:oid,
+    title:String, artist:String, coverImage:String },{_id:false}),
+  mentions: {type:[new mongoose.Schema({ userId:oid, username:String, start:Number, end:Number },
+    {_id:false})],default:undefined},
   sender: oid, clientId: String, text: String, replyTo: oid,
   sequence: Number, revision: Number, createdAt: Date, deletedAt: Date,
   reactions: [new mongoose.Schema({ user: oid, emoji: String }, { _id: false })],
 });
 const room = new mongoose.Schema({
+  closing: Date, purgeAt: Date,
+  party: { type: Object, select:false },
+  sentCount: {type:Number,select:false},
+  liveCounts: {type:Object,select:false},
+  poll: {type:Object,select:false},
+  pollKeys: {type:Object,select:false},
   messages: { type: [message], default: undefined, select: false },
   chatVersion: { type: Number, default: 0, select: false },
   host: oid, members: [oid], invite: { type: String, select: false },
@@ -25,7 +35,10 @@ const room = new mongoose.Schema({
   anchor: { type: Date, default: Date.now },
   expires: Date,
 }, { timestamps: true, optimisticConcurrency: true });
-room.index({ expires: 1 }, { expireAfterSeconds: 0 });
+// Only archived rooms may be removed by MongoDB TTL.
+room.index({purgeAt:1},{expireAfterSeconds:0});
+room.index({closing:1,expires:1});
+room.index({"poll.status":1,"poll.endsAt":1});
 room.index({ members: 1, expires: -1 });
 export const Room = mongoose.model("ListeningRoom", room);
 
