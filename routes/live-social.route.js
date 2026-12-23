@@ -6,7 +6,8 @@ import { LiveBudget, ReactionWindow } from "../model/live-room.model.js";
 import { leaseMs, presenceSnapshot, states } from "../service/live-presence.service.js";
 import {pollHandlers} from "../service/room-poll.service.js";
 import {recapFor} from "../service/party-recap.service.js";
-import { publish, presenceChanged, roomChanged } from "../service/notification-socket.service.js";
+import { publish, presenceChanged, roomChanged, publishMascot } from "../service/notification-socket.service.js";
+import { askRay, rayConfig } from "../service/mascot.service.js";
 import { momentToleranceMs } from "../service/room-message.service.js";
 import { emojis } from "../service/room-chat.service.js";
 import { check, errors, id } from "./social-utils.js";
@@ -27,6 +28,10 @@ const guard=[(req,res,next)=>{res.set("Cache-Control","private, no-store"); next
   async(req,res,next)=>{
     req.liveRoomId=id(req.params.roomId);
     check(!Object.keys(req.query).length);
+    if (/^\/mascot\//i.test(req.path)) {
+      await limit(req.user.id,"ray-request",30);
+      return next();
+    }
     if (/^\/(polls|recap)(\/|$)/i.test(req.path)) {
       await limit(req.user.id,"party",120);
       return next();
@@ -43,8 +48,17 @@ function loadRoom(req) {
 router.get("/features",guard,async(req,res)=>{
   check(await loadRoom(req),"Không tìm thấy phòng",404);
   res.json({data:{version:4,polls:true,recap:true,presence:enabled(),transport:"rest",heartbeatMs:20000,leaseMs,states,
-    momentToleranceMs,mentions:true,maxMentionUsers:5,liveEmojis,chatEmojis:emojis,
+    mascotAI:Boolean(rayConfig()),momentToleranceMs,mentions:true,maxMentionUsers:5,liveEmojis,chatEmojis:emojis,
     socketMode:process.env.VERCEL==="1"?"change-stream":"local"}});
+});
+
+router.post("/mascot/ask",guard,async(req,res)=>{
+  try {
+    res.json({data:await askRay(req,limit,publishMascot)});
+  } catch (error) {
+    if (error.httpStatus) throw error;
+    res.status(503).json({message:"RAY tạm thời không khả dụng"});
+  }
 });
 
 router.route("/presence").get(guard,update).put(guard,update).delete(guard,update);

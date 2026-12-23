@@ -10,20 +10,10 @@ import {recentHistory} from "../service/history-store.js";
 import { enrichTracks } from "../service/playable-song.service.js";
 import { availableTracks } from "../service/availability.service.js";
 import { check, errors, id } from "./social-utils.js";
+import { fold, pattern } from "../utils/music-search.js";
 
 const router = Router();
 router.use(privateApi);
-const fold = s => s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replaceAll("đ","d")
-  .replace(/[^\p{L}\p{N}]+/gu," ").trim();
-const groups = ["aàáảãạăằắẳẵặâầấẩẫậ","eèéẻẽẹêềếểễệ","iìíỉĩị","oòóỏõọôồốổỗộơờớởỡợ",
-  "uùúủũụưừứửữự","yỳýỷỹỵ","dđ"];
-// Input has already been reduced to letters, numbers and spaces.
-function pattern(text) {
-  return [...text].map(c => {
-    const variants = groups.find(g => g[0] === c);
-    return variants ? "[" + variants + "]" : c === " " ? "[^\\p{L}\\p{N}]{1,8}" : c;
-  }).join("");
-}
 function term(value) {
   check(typeof value === "string" && value.length <= 80 && fold(value));
   return fold(value);

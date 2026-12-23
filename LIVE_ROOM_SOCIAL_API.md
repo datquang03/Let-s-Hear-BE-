@@ -105,3 +105,13 @@ Mỗi tài khoản dùng chung 90 yêu cầu/phút cho features và presence, 12
 ## Live Poll và Listening Party Recap
 
 Xem [API bình chọn và tổng kết phòng](LIVE_POLL_RECAP_API.md) để tích hợp hai cờ `polls` và `recap`. Khi nâng cấp database V3/V4, cần chạy migration TTL phòng trong hướng dẫn này trước khi nhận lưu lượng mới.
+
+## RAY V2 trong Live Room V4
+
+Mặc định `mascotAI` là false. Cấu hình `RAY_ENDPOINT` bằng URL HTTPS đầy đủ của Chat Completions, `RAY_API_KEY`, `RAY_MODEL` và `RAY_MODERATOR` (mô hình chat riêng trả chính xác ALLOW hoặc DENY). Chỉ đặt `RAY_ENABLED=1` sau khi xác minh nhà cung cấp, chính sách lưu dữ liệu, kiểm duyệt và giao diện xin phép từng câu hỏi. Cờ chỉ kiểm tra cấu hình cục bộ. Cả ba lượt gọi dùng chung 7 giây và giới hạn lần lượt 8, 160, 8 token đầu ra.
+
+Sau khi lưu chat công khai bắt đầu bằng `@RAY ` và được người gửi đồng ý, gọi `POST /api/rooms/:roomId/mascot/ask` bằng cookie với `{"messageId":"…","consent":true}`. Chỉ nhận tin trong 60 giây. Khi xin phép, nêu rõ AI nhận câu hỏi đã lọc và có thể nhận tên bài, nghệ sĩ, thể loại, trạng thái phát của bài đầu hàng đợi và thông tin tối đa 5 bài gợi ý. Bộ lọc theo mẫu có thể bỏ sót thông tin cá nhân trong văn bản tự do. Không nhập dữ liệu riêng tư.
+
+V2 nhận diện câu hỏi tiếng Việt và tiếng Anh theo từ khóa. Ví dụ `@RAY Bài này của ai?`, `@RAY Gợi ý bài tương tự đi`, `@RAY Find Dem Xanh`. Backend tìm theo tên bài, nghệ sĩ, thể loại và kiểm tra khả năng phát. Khi gợi ý, mô hình chỉ chọn ngôn ngữ và số thứ tự bài (tối đa 8 token). Backend dựng lời gợi ý rồi kiểm duyệt. Nếu bài hoặc trạng thái phát đã đổi trong lúc xử lý câu hỏi phụ thuộc bài hiện tại, API trả 503.
+
+Mỗi phút cho phép 30 yêu cầu HTTP mỗi tài khoản, tối đa 3 câu hỏi mới mỗi tài khoản, 10 mỗi phòng và 100 toàn hệ thống. Câu hỏi bị từ chối cũng có thể tính vào hạn mức. Trong thời hạn tin, retry thành công trả lại cùng `data`, không phát lại. Yêu cầu trùng đang chạy hoặc từng thất bại trả 429. Dùng `eventId` để gộp `data` và sự kiện `room:mascot:message`. Khi gặp 403, 404, 429 hoặc 503, dùng lời bình cục bộ. Bản ghi khử trùng và tín hiệu có TTL 5 phút.

@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import User from "../model/user.model.js";
 import { deliverChat } from "./room-chat.service.js";
+import { deliverMascot } from "./mascot.service.js";
 import { Room } from "../model/v3.model.js";
 import { Presence } from "../model/live-room.model.js";
 import { clearSessionPresence, presenceSnapshot, sweepPresence } from "./live-presence.service.js";
@@ -49,7 +50,15 @@ async function deliverSocial(kind, signal) {
   io.to(active.map(user=>"user:"+user)).emit(kind==="listening"?"room:changed":"room:"+kind,payload);
 }
 
+export async function publishMascot(signal) {
+  if (distributed) await Signal.create({room:"mascot",listening:signal});
+  if (io) await deliverMascot(io,signal);
+}
+
 function deliver(room, listening, notificationId) {
+  if (room==="mascot") return deliverMascot(io,listening).catch(error=>{
+    if (error.httpStatus!==404) console.error("Mascot signal",error.name);
+  });
   if (room==="poll" || room==="recap" || room==="presence" || (room==="listening" && listening?.action==="REACTION")) {
     return deliverSocial(room,listening).catch(error=>console.error("Live signal",error.name));
   }
