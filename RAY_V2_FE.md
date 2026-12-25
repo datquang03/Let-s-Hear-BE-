@@ -1,6 +1,14 @@
-# Tích hợp RAY V2 vào Live Room V4
+# Tích hợp RAY Local 2.0 vào Live Room V4
 
 Giữ component mascot và lời bình cục bộ hiện có. FE chỉ cần thêm bước xin phép, gọi API sau khi gửi chat thành công và đưa phản hồi HTTP hoặc Socket.IO vào cùng một hàm hiển thị. Mỗi câu trả lời xuất hiện một lần cho mỗi client trong phòng.
+
+## Kiểm tra bản deploy Vercel
+
+1. Deploy BE trước với `RAY_ENABLED=1` ở môi trường Production. Để trống `RAY_LOCAL_MODEL` trên Vercel. Bộ luật và tìm kiếm MongoDB chạy ngay trong backend, không cần máy cá nhân trực tuyến.
+2. Kiểm tra `GET https://letshearbe.vercel.app/` có `mascotEngine: "ray-local-v2"`. Trường này xác nhận phiên bản code. Kiểm tra cờ bật theo phòng ở bước tiếp theo.
+3. Deploy FE. REST dùng `/api` cùng origin qua rewrite của FE. Socket mặc định dùng `https://letshearbe.vercel.app`, không đặt `VITE_SOCKET_URL` trỏ localhost trong Production.
+4. Đăng nhập và vào phòng trên web. Trong Network, GET features phải trả cả `data.mascotAI === true` và `data.mascotEngine === "ray-local-v2"`. Khi thiếu một trong hai, FE dùng bot tại thiết bị để tránh gửi câu hỏi đến backend cloud cũ.
+5. Gửi `@RAY ê` và xác nhận. Kiểm tra POST ask trả 200 với `data.source === "local-rules"`, kiểm tra một thành viên khác thấy cùng câu trả lời. Không chia sẻ cookie hoặc ticket khi báo lỗi.
 
 ## 1. Khi vào phòng
 
@@ -158,25 +166,19 @@ async function submit(draft) {
 | 429 | Yêu cầu trùng hoặc hết hạn mức. Không tự retry. |
 | 503, network, invalid | Kết thúc trạng thái chờ, giữ mascot cục bộ. Có thể báo riêng “RAY tạm thời chưa trả lời được”. |
 
-Backend nhận tin tối đa 60 giây tuổi. Mỗi phút giới hạn 30 request ask/tài khoản, 3 câu mới/tài khoản, 10 câu/phòng và 100 câu toàn hệ thống. Lượt bị từ chối cũng có thể tính vào hạn mức. Backend dành 7 giây cho truy xuất ngữ cảnh và AI. Timeout FE 10 giây trong ví dụ là lựa chọn giao diện.
+Backend nhận tin tối đa 60 giây tuổi. Mỗi phút giới hạn 30 request ask/tài khoản, 8 câu mới/tài khoản, 10 câu/phòng và 100 câu toàn hệ thống. Lượt bị từ chối cũng có thể tính vào hạn mức. Backend dành 7 giây cho truy xuất ngữ cảnh và AI. Timeout FE 10 giây trong ví dụ là lựa chọn giao diện.
 
 Nếu người dùng chủ động thử lại trong thời hạn tin, dùng đúng `messageId` đã lưu với đồng ý còn hiệu lực. Thành công trước đó trả cùng `eventId` qua HTTP và không phát lại socket. Yêu cầu đang chạy hoặc đã thất bại có thể trả 429. Không tạo tin mới để retry.
 
-Socket có thể tới trước HTTP hoặc sau timeout. Payload không có `messageId`, vì vậy đừng coi sự kiện bất kỳ là câu trả lời cho request đang chờ. Dùng HTTP để kết thúc trạng thái chờ. Khi lỗi, ưu tiên trạng thái cục bộ hoặc thông báo riêng, tránh tạo thêm một câu trả lời công khai.
+Socket có thể tới trước HTTP hoặc sau timeout. Dùng `messageId` để gắn thẻ đúng tin nguồn và `eventId` để khử trùng. Dùng HTTP để kết thúc trạng thái chờ. Khi lỗi, ưu tiên trạng thái cục bộ hoặc thông báo riêng, tránh tạo thêm một câu trả lời công khai.
 
-### Chẩn đoán 503
+### Thẻ nhạc và ngữ cảnh Local 2.0
 
-Đọc trường `code` bên cạnh `message` trong JSON lỗi. FE giữ fallback cục bộ. Khi báo lỗi cho backend chỉ cần gửi mã, không đính kèm khóa, cookie hay nội dung câu hỏi.
+Gửi thêm `useContext` (mặc định true, nhớ bộ lọc trong phòng tối đa 10 phút) và `personalize` (mặc định false, chỉ bật sau khi đồng ý dùng lịch sử và yêu thích cho một lượt). Mẫu tối giản ở trên giữ mặc định. Có thể xóa qua `DELETE /api/rooms/:roomId/mascot/context`.
 
-| Mã | Kiểm tra phía backend |
-|---|---|
-| `RAY_NOT_CONFIGURED` | Biến môi trường trên đúng máy chạy API, khởi động lại sau khi đổi cấu hình. |
-| `RAY_PROVIDER_AUTH`, `RAY_PROVIDER_ACCESS` | Khóa, quyền truy cập dự án và mô hình. |
-| `RAY_PROVIDER_QUOTA`, `RAY_PROVIDER_RATE_LIMIT` | Hạn mức thanh toán hoặc tốc độ gọi nhà cung cấp. |
-| `RAY_PROVIDER_MODEL`, `RAY_PROVIDER_ENDPOINT`, `RAY_PROVIDER_REQUEST` | Tên hai model, URL và tham số API. |
-| `RAY_TIMEOUT`, `RAY_PROVIDER_TIMEOUT`, `RAY_PROVIDER_NETWORK`, `RAY_PROVIDER_ERROR` | Độ trễ và kết nối đến nhà cung cấp. |
-| `RAY_INVALID_RESPONSE`, `RAY_INVALID_VERDICT`, `RAY_TOKEN_LIMIT` | Định dạng đầu ra, kết quả kiểm duyệt hoặc giới hạn token. |
-| `RAY_TRACK_CHANGED`, `RAY_INTERNAL` | Ngữ cảnh nhạc đã đổi hoặc lỗi khác trong backend. |
+Cùng sự kiện cũ có thêm `messageId`, `intent`, `source` (local-rules hoặc local-model), `confidence`, `personality`, `pose`, `cards`, `recommendedSongIds`, `recommendationReasons` và `suggestedActions`. Mỗi card gồm `songId,title,artist,reason,missing`. Dùng ID 24 ký tự hex để liên kết /songs/:songId. Không tự phát nhạc hay thêm hàng đợi. Emotion và animation cấp cao giữ tương thích. Pose chứa tên hiệu ứng bổ sung dạng chữ thường.
+
+Với 503 kiểm tra `code` gồm RAY_NOT_CONFIGURED, RAY_INVALID_RESPONSE, RAY_TIMEOUT, RAY_TRACK_CHANGED hoặc RAY_INTERNAL. Lỗi model offline tự chuyển sang bộ luật local.
 
 ## 6. Checklist nghiệm thu với hai tài khoản
 

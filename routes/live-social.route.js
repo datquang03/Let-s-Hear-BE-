@@ -7,7 +7,7 @@ import { leaseMs, presenceSnapshot, states } from "../service/live-presence.serv
 import {pollHandlers} from "../service/room-poll.service.js";
 import {recapFor} from "../service/party-recap.service.js";
 import { publish, presenceChanged, roomChanged, publishMascot } from "../service/notification-socket.service.js";
-import { askRay, rayConfig } from "../service/mascot.service.js";
+import { askRay, rayConfig, resetRay } from "../service/mascot.service.js";
 import { momentToleranceMs } from "../service/room-message.service.js";
 import { emojis } from "../service/room-chat.service.js";
 import { check, errors, id } from "./social-utils.js";
@@ -48,10 +48,15 @@ function loadRoom(req) {
 router.get("/features",guard,async(req,res)=>{
   check(await loadRoom(req),"Không tìm thấy phòng",404);
   res.json({data:{version:4,polls:true,recap:true,presence:enabled(),transport:"rest",heartbeatMs:20000,leaseMs,states,
-    mascotAI:Boolean(rayConfig()),momentToleranceMs,mentions:true,maxMentionUsers:5,liveEmojis,chatEmojis:emojis,
+    mascotAI:Boolean(rayConfig()),mascotEngine:"ray-local-v2",momentToleranceMs,mentions:true,maxMentionUsers:5,liveEmojis,chatEmojis:emojis,
     socketMode:process.env.VERCEL==="1"?"change-stream":"local"}});
 });
 
+router.delete("/mascot/context",guard,async(req,res)=>{
+  check(await loadRoom(req),"Không tìm thấy phòng",404);
+  resetRay(req.liveRoomId,req.user.id);
+  res.sendStatus(204);
+});
 router.post("/mascot/ask",guard,async(req,res)=>{
   try {
     res.json({data:await askRay(req,limit,publishMascot)});

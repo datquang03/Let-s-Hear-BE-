@@ -27,7 +27,7 @@ function profile(songs, weight) {
     return total ? song => Math.max(0, ...values(song, field).map(k => (counts.get(k) || 0) / total)) : null;
   });
 }
-function mean(signals, w) {
+export function mean(signals, w) {
   let sum = 0, total = 0;
   signals.forEach((v,i) => {
     if (v != null) { sum += v * w[i]; total += w[i]; }

@@ -5,7 +5,7 @@ import Album, { ACTIVE_ALBUM_FILTER } from "../model/album.model.js";
 import { readSongBlob, SongBlobError } from "../service/song-blob.service.js";
 
 const router = express.Router();
-const albumFields = "name coverImage createdAt updatedAt";
+const albumFields = "name description coverImage createdAt updatedAt";
 const activeAlbumById = (id) => ({ _id: id, ...ACTIVE_ALBUM_FILTER });
 const notFound = (res) => res.status(404).json({ message: "Album không tồn tại" });
 
@@ -28,8 +28,14 @@ router.get("/:id", async (req, res) => {
 });
 
 const saveAlbum = (create) => async (req, res) => {
-  const { name, blobCoverUrl, coverImage } = req.body || {};
+  const { name, description, blobCoverUrl, coverImage } = req.body || {};
   const updates = {};
+  if (description !== undefined) {
+    if (description !== null && (typeof description !== "string" || description.trim().length > 2000)) {
+      return res.status(400).json({ message: "Mô tả album tối đa 2000 ký tự" });
+    }
+    updates.description = description?.trim() || null;
+  }
   if (create || name !== undefined) {
     if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
       return res.status(400).json({ message: "Tên album phải có từ 1 đến 100 ký tự" });
@@ -49,11 +55,12 @@ const saveAlbum = (create) => async (req, res) => {
   }
 
   if (create) {
-    const { _id, name, coverImage, createdAt, updatedAt } = await Album.create(updates);
-    return res.status(201).json({ data: { _id, name, coverImage, createdAt, updatedAt } });
+    const saved = await Album.create(updates);
+    const { _id, name, description, coverImage, createdAt, updatedAt } = saved;
+    return res.status(201).json({ data: { _id, name, description, coverImage, createdAt, updatedAt } });
   }
   const data = await Album.findOneAndUpdate(
-    activeAlbumById(req.params.id), { $set: updates }, { new: true, runValidators: true },
+    activeAlbumById(req.params.id), { $set: updates }, { returnDocument: "after", runValidators: true },
   ).select(albumFields).lean();
   return data ? res.json({ data }) : notFound(res);
 };

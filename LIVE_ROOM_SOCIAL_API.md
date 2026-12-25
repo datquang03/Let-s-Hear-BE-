@@ -106,12 +106,22 @@ Mỗi tài khoản dùng chung 90 yêu cầu/phút cho features và presence, 12
 
 Xem [API bình chọn và tổng kết phòng](LIVE_POLL_RECAP_API.md) để tích hợp hai cờ `polls` và `recap`. Khi nâng cấp database V3/V4, cần chạy migration TTL phòng trong hướng dẫn này trước khi nhận lưu lượng mới.
 
-## RAY V2 trong Live Room V4
+## RAY Local 2.0
 
-Mặc định `mascotAI` là false. Cấu hình `RAY_ENDPOINT` bằng URL HTTPS đầy đủ của Chat Completions, `RAY_API_KEY`, `RAY_MODEL` và `RAY_MODERATOR` (mô hình chat riêng trả chính xác ALLOW hoặc DENY). Chỉ đặt `RAY_ENABLED=1` sau khi xác minh nhà cung cấp, chính sách lưu dữ liệu, kiểm duyệt và giao diện xin phép từng câu hỏi. Cờ chỉ kiểm tra cấu hình cục bộ. Cả ba lượt gọi dùng chung 7 giây và giới hạn lần lượt 8, 160, 8 token đầu ra.
+### Hỏi về hồ sơ nhạc
 
-Sau khi lưu chat công khai bắt đầu bằng `@RAY ` và được người gửi đồng ý, gọi `POST /api/rooms/:roomId/mascot/ask` bằng cookie với `{"messageId":"…","consent":true}`. Chỉ nhận tin trong 60 giây. Khi xin phép, nêu rõ AI nhận câu hỏi đã lọc và có thể nhận tên bài, nghệ sĩ, thể loại, trạng thái phát của bài đầu hàng đợi và thông tin tối đa 5 bài gợi ý. Bộ lọc theo mẫu có thể bỏ sót thông tin cá nhân trong văn bản tự do. Không nhập dữ liệu riêng tư.
+Ba intent `ARTIST_INFO`, `ALBUM_INFO`, `SONG_INFO` dùng cùng HTTP và socket hiện tại. Thử “@RAY Tiểu sử nghệ sĩ Mây Nhỏ”, “@RAY Giới thiệu album Mùa Xa”, “@RAY Album này của ai?” hoặc “@RAY Mô tả bài này”. Tên trong ví dụ là dữ liệu kiểm thử. “@RAY Kể thêm đi” tiếp tục hồ sơ gần nhất nếu còn ngữ cảnh trên cùng tiến trình. Bộ nhớ giữ tối đa 8 chi tiết công khai đã kể. RAY chọn các câu ngắn từ mô tả hoặc tiểu sử, có thể bổ sung liên hệ giữa bài hát, nghệ sĩ và album. Không suy diễn quyền sở hữu album từ tên ca sĩ.
 
-V2 nhận diện câu hỏi tiếng Việt và tiếng Anh theo từ khóa. Ví dụ `@RAY Bài này của ai?`, `@RAY Gợi ý bài tương tự đi`, `@RAY Find Dem Xanh`. Backend tìm theo tên bài, nghệ sĩ, thể loại và kiểm tra khả năng phát. Khi gợi ý, mô hình chỉ chọn ngôn ngữ và số thứ tự bài (tối đa 8 token). Backend dựng lời gợi ý rồi kiểm duyệt. Nếu bài hoặc trạng thái phát đã đổi trong lúc xử lý câu hỏi phụ thuộc bài hiện tại, API trả 503.
+Quản trị viên nhập mô tả ở màn hình thêm hoặc sửa album. `POST /api/albums` và `PUT /api/albums/:id` nhận `description` tối đa 2000 đơn vị UTF-16. Gửi null hoặc chuỗi rỗng để xóa. Bỏ qua trường khi chỉnh sửa sẽ giữ nguyên giá trị. GET danh sách và chi tiết trả mô tả công khai. Album cũ không cần migration.
 
-Mỗi phút cho phép 30 yêu cầu HTTP mỗi tài khoản, tối đa 3 câu hỏi mới mỗi tài khoản, 10 mỗi phòng và 100 toàn hệ thống. Câu hỏi bị từ chối cũng có thể tính vào hạn mức. Trong thời hạn tin, retry thành công trả lại cùng `data`, không phát lại. Yêu cầu trùng đang chạy hoặc từng thất bại trả 429. Dùng `eventId` để gộp `data` và sự kiện `room:mascot:message`. Khi gặp 403, 404, 429 hoặc 503, dùng lời bình cục bộ. Bản ghi khử trùng và tín hiệu có TTL 5 phút.
+Đặt `RAY_ENABLED=1` để bật bộ luật, kiểm tra văn bản và tìm nhạc tại backend. Các biến cấu hình AI cloud cũ bị bỏ qua. Không cần khóa. Cờ `mascotAI` báo khả năng xử lý tại backend, kể cả khi không có LLM. Không tự gọi AI từ chat, tương tác chạm hay sự kiện playback.
+
+Có thể đặt `RAY_LOCAL_MODEL` là tên model đã nạp vào máy chủ local tương thích Chat Completions tại `http://127.0.0.1:8080/v1/chat/completions`. Chỉ dùng runtime chạy suy luận tại máy, tắt chuyển tiếp ra ngoài. Không cài hay tải trọng số tự động. RAY chỉ gửi intent, tag, tối đa 5 ứng viên công khai và 4 mẫu lời dẫn. Model chọn chỉ số lời dẫn và lý do từ dữ liệu đã cung cấp. Backend xác thực JSON, dựng lời thoại, xác minh bài hát và tự gán hiệu ứng. Mỗi tiến trình chạy tối đa 1 lượt, chờ tối đa 4, hạn 3 giây kể cả chờ. Khi lỗi dùng luật cục bộ. Ngân sách xử lý ngữ cảnh và model là 7 giây, không bao gồm thời gian mạng và phát socket.
+
+Dùng `POST /api/rooms/:roomId/mascot/ask` với cookie và JSON `{"messageId":"…","consent":true,"useContext":true,"personalize":false}`. Tin công khai của người gửi phải bắt đầu bằng `@RAY `, còn tồn tại và tối đa 60 giây tuổi. Mỗi phút giới hạn 30 lần gọi/tài khoản, 8 câu mới/tài khoản, 10/phòng và 100 toàn hệ thống. Retry thành công trả cùng eventId, bản ghi xử lý trùng có TTL 5 phút.
+
+Bộ nhớ ngắn hạn theo phòng và tài khoản lưu bộ lọc, truy vấn tìm nhạc, tối đa 24 ID bài và 12 ID lời thoại. Tối đa 512 phiên mỗi tiến trình, hết hạn sau 10 phút, dọn khi truy cập. Chưa đồng bộ phiên giữa replica. `useContext:false` xóa ngữ cảnh và không lưu lượt này. `resetContext:true` bắt đầu phiên mới. `DELETE /api/rooms/:roomId/mascot/context` yêu cầu thành viên, trả 204. Chỉ đọc 40 lượt nghe và 50 yêu thích gần nhất theo truy vấn của chính người hỏi khi `personalize:true`. Không phát tín hiệu cá nhân lên socket. Gợi ý luôn công khai.
+
+`RAY_WEIGHTS=35,20,15,10,10,5,5` lần lượt cho thẻ, tâm trạng, thể loại, năng lượng, yêu thích, phòng và độ mới. Tra cứu tối đa 80 ứng viên, cache ID 15 giây, xếp lại mỗi lượt. Bài R2 được kiểm tra HEAD trên origin đã cấu hình cho tối đa 12 ứng viên. Không quét bucket. Nhạc thịnh hành được tính trong tập ứng viên. Không suy diễn thuộc tính thiếu từ waveform. Dữ liệu thẻ quản trị không thay đổi.
+
+Xem [hướng dẫn FE](RAY_V2_FE.md) để nối sự kiện, thẻ bài hát và cơ chế đồng ý.

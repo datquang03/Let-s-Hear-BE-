@@ -66,6 +66,7 @@ app.use("/api/admin", adminRoutes);
 app.get("/", (req, res) => {
   res.json({
     message: "Music Platform API is running!",
+    mascotEngine: "ray-local-v2",
   });
 });
 
