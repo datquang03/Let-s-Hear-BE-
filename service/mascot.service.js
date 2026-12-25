@@ -50,12 +50,39 @@ async function source({roomId,messageId,user}) {
     createdAt:{$gte:new Date(now-60000),$lte:new Date(now)},text:/^@RAY\s+\S/i};
   const room=await Room.collection.findOne({_id:oid(roomId),members:oid(user),closing:null,
     expires:{$gt:new Date(now)},messages:{$elemMatch:match}},
-    {projection:{members:1,playing:1,queue:{$slice:50},"party.starts":1,liveCounts:1,messages:{$elemMatch:match}}});
+    {projection:{host:1,members:1,playing:1,queue:{$slice:50},"party.starts":1,liveCounts:1,messages:{$elemMatch:match}}});
   check(room,"Không tìm thấy tin nhắn",404);
   return room;
 }
 
-export async function askRay(req,limit,publish) {
+async function addHostRecommendation(ref,initial,plan,ctx,roomChanged){
+  if(!plan.addToQueue) return null;
+  if(!initial.host || String(initial.host)!==ref.user)
+    return {added:false,reason:"host-only",message:"Chỉ chủ phòng có quyền cho RAY lên nhạc."};
+  if(!ctx.cards.length)
+    return {added:false,reason:"no-card",message:"Tui chưa tìm được bài phù hợp để lên."};
+  const card=ctx.cards[0];
+  const songId=new mongoose.Types.ObjectId(card.songId);
+  const now=Date.now();
+  const filter={
+    _id:new mongoose.Types.ObjectId(ref.roomId),host:new mongoose.Types.ObjectId(ref.user),
+    closing:null,expires:{$gt:new Date(now)},"queue.song":{$ne:songId},
+    "queue.99":{$exists:false}
+  };
+  const updated=await Room.findOneAndUpdate(filter,{
+    $push:{queue:{song:songId,addedBy:new mongoose.Types.ObjectId(ref.user)}},
+    $inc:{__v:1},
+    $set:{expires:new Date(now+6*3600000)}
+  },{returnDocument:"after"});
+  if(!updated)
+    return {added:false,reason:"full-or-duplicate",songId:card.songId,title:card.title,
+      message:"Bài đã có trong hàng đợi hoặc hàng đợi đã đầy."};
+  if(roomChanged) await roomChanged(updated,updated.members.map(String),"ADD");
+  return {added:true,songId:card.songId,title:card.title,artist:card.artist||"",
+    message:"Đã thêm "+card.title+" vào hàng đợi."};
+}
+
+export async function askRay(req,limit,publish,roomChanged) {
   allowed(req.body?.consent===true);
   const config=rayConfig();
   if (!config) unavailable("RAY_NOT_CONFIGURED");
@@ -101,6 +128,11 @@ export async function askRay(req,limit,publish) {
   if(message.length>350) message=Array.from(message.slice(0,345)).filter(c=>c.isWellFormed()).join("")+"…";
   if(!message.trim() || !safe(message.replace(/:/g,"").replace(/\d+/g,"0"))) unavailable();
   if(!await verifyCards(ctx.cards)) unavailable("RAY_TRACK_CHANGED");
+  const queueAction=await addHostRecommendation(ref,initial,plan,ctx,roomChanged);
+  if(queueAction?.added) message=message+" "+queueAction.message;
+  else if(queueAction?.reason==="full-or-duplicate") message=message+" "+queueAction.message;
+  else if(queueAction?.reason==="host-only") message=message+" Chỉ chủ phòng mới được yêu cầu RAY lên nhạc.";
+  if(message.length>350) message=Array.from(message.slice(0,345)).filter(c=>c.isWellFormed()).join("")+"…";
   signal.throwIfAborted();
   const basePresentation=presentation(plan,ctx);
   const personality=resolvePersonality(req.body.personality,{slangEnabled:req.body.slangEnabled,profanityEnabled:req.body.profanityEnabled});
@@ -130,6 +162,7 @@ export async function askRay(req,limit,publish) {
     ...basePresentation,intent:plan.intent,source:origin,confidence:plan.confidence,
     cards:ctx.cards,recommendedSongIds:ctx.cards.map(c=>c.songId),
     recommendationReasons:ctx.cards.map(c=>c.reason),suggestedActions:ctx.cards.map(c=>({type:"open-song",songId:c.songId})),
+    queueAction:queueAction,
     reaction:"🎵",displayDurationMs:duration,
     performance:{type:advancedAnimation,emotion:advanced.emotion,durationMs:duration,
       prop:advanced.prop,intensity:.85,syncToBeat:["sing","dance","rap","jump","spin"].includes(advancedAnimation)},

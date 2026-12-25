@@ -148,6 +148,11 @@ test("Live Room V4",async t=>{
       assert.deepEqual(suggested.recommendedSongIds,[extra[0].id]);
       assert.equal(suggested.cards[0].title,"Đêm xanh");
       assert.doesNotMatch(JSON.stringify(requests),/http|audioFile|@RAY|userId/);
+      const queued=await hostAsk("@RAY Thêm bài Đêm xanh","ray-queue");
+      assert.equal(queued.queueAction.added,true);
+      assert.equal(queued.queueAction.songId,extra[0].id);
+      const queuedRoom=await Room.findById(room.id).lean();
+      assert.ok(queuedRoom.queue.some(item=>String(item.song)===extra[0].id));
       reply=async()=>'{"songId":"fake"}';
       const next=await hostAsk("@RAY Find Dem Xanh","ray-find");
       assert.equal(next.source,"local-rules");

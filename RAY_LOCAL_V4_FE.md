@@ -100,9 +100,53 @@ Context tối đa 10 lượt tương tác trong 10 phút, riêng theo `roomId + 
 
 Preset: `GEN_Z`, `CHAOTIC`, `SAVAGE`, `CHILL`, `DJ`, `SHY`, `COOL`, `DRAMATIC`, `NERD`, `WHOLESOME`. Có thể truyền tùy chọn `personality`, `slangEnabled`, `profanityEnabled`; backend vẫn ưu tiên cài đặt hiện có.
 
+## Lên nhạc vào Live Room
+
+Chỉ chủ phòng có thể yêu cầu RAY tự thêm bài vào queue. Câu hỏi phải thể hiện hành động thêm, ví dụ:
+
+- `@RAY lên bài Đêm xanh`
+- `@RAY thêm bài chill vào hàng đợi`
+- `@RAY đưa bài này vào queue`
+
+Backend chỉ thêm tối đa một bài đầu tiên trong kết quả đã xác minh. Nếu người hỏi không phải chủ phòng, queue không đổi. Nếu bài đã có hoặc queue đầy, queue không đổi. Không phát bài ngay và không gọi `PLAY`/thay playback.
+
+Payload bổ sung `queueAction`:
+
+```json
+{
+  "queueAction":{
+    "added":true,
+    "songId":"<24-char-song-id>",
+    "title":"Đêm xanh",
+    "artist":"Artist",
+    "message":"Đã thêm Đêm xanh vào hàng đợi."
+  }
+}
+```
+
+Khi không thêm được, `added:false` kèm `reason`: `host-only`, `no-card` hoặc `full-or-duplicate`. FE có thể hiển thị thông báo, nhưng không cần retry tự động. Thay đổi queue được phát qua `room:changed` với action `ADD`, giữ cơ chế đồng bộ hàng đợi hiện có.
+
 ## Fallback
 
 - Không nhận đúng intent: trả fallback với confidence thấp.
 - `503`: giữ mascot cục bộ và không tạo tin chat công khai mới.
 - MongoDB không khả dụng: dùng bộ nhớ fallback ngắn hạn trong process.
 - Vercel serverless không xem Map như nơi lưu lâu dài; MongoDB là nơi lưu chính và TTL tự xóa sau 10 phút.
+
+## Prompt triển khai cho FE
+
+```text
+Bạn đang làm FE của Let's Hear. Tải và đọc RAY_LOCAL_V4_FE.md cùng RAY_LOCAL_V4_REPORT.md trong repository backend.
+
+Triển khai RAY Local V4 mà không sửa backend hoặc playback engine:
+1. Giữ REST POST /api/rooms/:roomId/mascot/ask và socket room:mascot:message.
+2. Sau khi gửi chat @RAY thành công, gọi ask với messageId, consent:true, useContext:true và personalize:false.
+3. Giữ payload V2 gồm emotion, animation, message, displayDurationMs, cards và reaction.
+4. Xử lý performance type/durationMs/prop/syncToBeat trong Three.js mà không phá whitelist animation V2.
+5. Đồng bộ bằng eventId, serverTime và startedAt; dedup event trong 5 phút.
+6. Không phát lại animation khi reconnect sau khi thời lượng đã hết.
+7. Với queueAction.added=true, làm mới queue bằng room:changed/action ADD hiện có.
+8. Với queueAction.added=false, hiển thị lỗi theo host-only, no-card hoặc full-or-duplicate. Không retry.
+9. Không tự phát nhạc, đổi playback, sửa queue hoặc gọi PLAY/PAUSE/NEXT.
+10. Thêm test dedup, reconnect, animation, FE compatibility và queueAction.
+```

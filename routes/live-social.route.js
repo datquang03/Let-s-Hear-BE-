@@ -59,7 +59,7 @@ router.delete("/mascot/context",guard,async(req,res)=>{
 });
 router.post("/mascot/ask",guard,async(req,res)=>{
   try {
-    res.json({data:await askRay(req,limit,publishMascot)});
+    res.json({data:await askRay(req,limit,publishMascot,roomChanged)});
   } catch (error) {
     if (error.httpStatus) throw error;
     const code=["TimeoutError","AbortError"].includes(error.name) ? "RAY_TIMEOUT" : "RAY_INTERNAL";

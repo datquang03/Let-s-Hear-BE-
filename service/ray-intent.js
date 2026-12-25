@@ -85,10 +85,12 @@ function profileRequest(q,previous){
 export function recognize(text,previous={}){
   const normalized=normalizeRayText(text);
   const q=normalized.search.replace(/\b(ko|khum|hok|k)\b/g,"khong").replace(/\b(nhaccc|nhak|nhacc)\b/g,"nhac");
+  const addToQueue=/\b(?:them|len|dua|add|enqueue)\b.*\b(?:bai|nhac|music|queue|hang doi)\b/u.test(q)
+    || /\bbai\b.*\b(?:vao|vào)\b.*\b(?:hang doi|queue)\b/u.test(q);
   const chat=conversation(q);
-  if(chat) return chat;
+  if(chat) return {...chat,addToQueue};
   const profile=profileRequest(q,previous);
-  if(profile) return {profile,intent:profile.kind.toUpperCase()+"_INFO",tags:[],query:profile.name,confidence:.92};
+  if(profile) return {profile,intent:profile.kind.toUpperCase()+"_INFO",tags:[],query:profile.name,confidence:.92,addToQueue:false};
   const change=/\b(doi vibe|chan qua|doi sang|thoi doi|switch to)\b/.test(q);
   const more=/\b(bai khac|them bai|khac di|show more|another|more songs)\b/.test(q);
   const follow=!change && (more || /\b(hon|them|dung|bot|nhung|without|less|khong muon|nua|instead)\b/.test(q));
@@ -112,8 +114,8 @@ export function recognize(text,previous={}){
   const album=q.match(/\balbum (.+)$/)?.[1]?.slice(0,60);
   const similar=/\b(tuong tu|giong|kieu bai|similar|like this)\b/.test(q);
   const current=/\b(bai nay|bai gi|bai hat nay|ai hat|cua ai|dang phat|dang nghe|ten bai|who sings|this song|playing|bai hien tai)\b/.test(q);
-  const search=q.match(/^(?:(?:hay|giup|cho|tui|minh|toi|ray) )*(?:tim|kiem|find|search|play|mo|bat|nghe)(?: (?:bai hat|bai|nhac|cho|tui|toi|minh|song))* (.+)$/)?.[1];
-  const named=q.match(/^(?:tim bai(?: hat)?|find song|play song|mo bai|bat bai) (.+)$/)?.[1];
+  const search=q.match(/^(?:(?:hay|giup|cho|tui|minh|toi|ray) )*(?:tim|kiem|find|search|play|mo|bat|nghe|them|len|dua)(?: (?:bai hat|bai|nhac|cho|tui|toi|minh|song|vao hang doi|queue))* (.+)$/)?.[1];
+  const named=q.match(/^(?:tim bai(?: hat)?|find song|play song|mo bai|bat bai|them bai|len bai|dua bai) (.+)$/)?.[1];
   const query=(album || (artistName!=="ai" && artistName) || named || (!yes.length && !no.length && search && !/^(gi|nao|something|cai gi)/.test(search) && search) || prior.query || "").slice(0,60);
   if(named || artistName || album) yes=[];
   let intent=conversational.find(([,re])=>re.test(q))?.[0];
@@ -137,6 +139,7 @@ export function recognize(text,previous={}){
     excludedGenres:no.filter(t=>types.get(t)==="genre"),mood:kind("mood"),activity:kind("activity"),
     energy:kind("energy")[0],language:kind("language")[0],artistName,requestedLimit:Math.max(1,Math.min(5,limit)),
     confidence:intent==="UNKNOWN" ? .25 : .88,more,change,follow,
+    addToQueue,
     sleepy:/ngu ngon|good night/.test(q),counts:/luot nghe|listen count|yeu thich/.test(q),
     trending:/\b(top|trending|pho bien)\b/.test(q)};
 }

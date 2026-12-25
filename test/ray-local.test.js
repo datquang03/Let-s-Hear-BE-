@@ -45,6 +45,13 @@ test("RAY V4 normalizes teencode and exposes personality, emotion and memory",as
   assert.equal(await getRayMemory("room-v4","user-v4"),null);
 });
 
+test("RAY recognizes explicit host queue requests",()=>{
+  assert.equal(recognize("Lên bài Đêm xanh").addToQueue,true);
+  assert.equal(recognize("Thêm nhạc chill vào hàng đợi").addToQueue,true);
+  assert.equal(recognize("Gợi ý bài chill").addToQueue,false);
+  assert.equal(recognize("Lên bài Đêm xanh").intent,"SONG_SEARCH");
+});
+
 test("RAY follow-ups preserve constraints, reset genre, avoid repeated songs",()=>{
   let p=recognize("Cho tui nhạc piano");
   for(const text of ["Buồn hơn chút","Đừng có lời","Bài khác đi"]) p=recognize(text,p);

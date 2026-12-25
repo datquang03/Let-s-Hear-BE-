@@ -41,3 +41,21 @@ test("RAY recognizes short teasing without redirecting to music",async()=>{
   assert.equal(recognize("m ngủ chưa").intent,"GENERAL_CHAT");
   assert.equal(recognize("nhạc dễ ngủ").intent,"MUSIC_RECOMMENDATION");
 });
+
+test("RAY replies to playful profanity without personal attacks",async()=>{
+  for(const question of ["@RAY vãi","vcl","Dmm ray","quái á","deo luôn"]){
+    const plan=recognize(question);
+    assert.equal(plan.intent,"PLAYFUL_TEASING",question);
+    assert.ok(plan.options?.length>=4,question);
+    const ctx={cards:[]};
+    const answers=new Set();
+    for(let i=0;i<2;i++){
+      const {entry}=await dialogue(plan,ctx,[]);
+      const text=render(plan,ctx,entry,question);
+      assert.doesNotMatch(text,/xấu xí|ngu dốt|đồ ngu|mặt.*thấy|nhà.*không|bố.*mẹ|gia đình/iu);
+      assert.doesNotMatch(text,/nhạc vui hay êm|manh mối/i);
+      answers.add(text);
+    }
+    assert.ok(answers.size>=1);
+  }
+});
