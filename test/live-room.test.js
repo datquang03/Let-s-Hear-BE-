@@ -88,7 +88,7 @@ test("Live Room V4",async t=>{
       expires:new Date(Date.now()+360000)});
     const path="/rooms/"+room.id;
     await t.test("empty queue still answers both RAY prompts via HTTP and socket",async()=>{
-      assert.equal((await call(path+"/features")).mascotEngine,"ray-local-v2");
+      assert.equal((await call(path+"/features")).mascotEngine,"ray-local-v4");
       for(const [prompt,intent] of [["Gợi ý bài tương tự","SIMILAR_SONGS"],["ê","GREETING"]]){
         const saved=await call(path+"/chat",0,{clientId:crypto.randomUUID(),text:"@RAY "+prompt},201);
         const echo=observe(host,"room:mascot:message");

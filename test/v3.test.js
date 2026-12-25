@@ -118,7 +118,7 @@ test("V3 API and realtime",async t=>{
     state=await run("ADD",{songId:second.id},b);
     state=await run("VOTE",{itemId:state.queue[2]._id},b);
     state=await run("NEXT");
-    assert.equal(state.queue[0].song,second.id);
+    assert.equal(state.queue[0].song,song.id);
     state=await run("PAUSE",{position:0});
     assert.equal(state.playing,false);
     state=await run("TRANSFER",{userId:b});
@@ -223,7 +223,7 @@ test("V3 API and realtime",async t=>{
     await call(path,undefined,404);
     await call(path,{clientId:"latest-10",text:"test"},404);
   });
-  await t.test("room albums: disc order, repeated batches, host reorder and voting", async t=>{
+  await t.test("room albums: disc order, repeated batches, queue reorder and voting", async t=>{
     const release = await Album.create({name:"Double"});
     const albumId = release.id;
     const tracks = await Song.create([[2,1],[1,2],[1,1],[2,2],[2,3]].map(([discNumber,trackNumber],i)=>({
@@ -257,26 +257,20 @@ test("V3 API and realtime",async t=>{
     state = await command("VOTE",{itemId:batch[0]._id},b);
     state = await command("PLAY",{position:8});
     const before = state;
-    const itemIds = batch.map(item=>item._id).reverse();
-    const reorder = {albumBatchId,itemIds};
-    await command("REORDER_ALBUM",reorder,b,403);
-    await command("REORDER_ALBUM",{albumBatchId,itemIds:[itemIds[0],itemIds[0],itemIds[1]]},a,400);
-    await command("REORDER_ALBUM",{albumBatchId,itemIds:[...itemIds.slice(1),otherBatch[0]._id]},a,400);
+    const itemIds = [otherBatch[2],batch[0],otherBatch[1],batch[2],otherBatch[0],batch[1]].map(item=>item._id);
+    await command("REORDER",{itemIds:itemIds.slice(1)},b,400);
+    await command("REORDER",{itemIds:[...itemIds.slice(1),itemIds[1]]},b,400);
+    await command("REORDER",{itemIds:[before.queue[0]._id,...itemIds.slice(1)]},b,400);
     const changed = event();
-    state = await command("REORDER_ALBUM",reorder);
-    assert.equal((await changed).action,"REORDER_ALBUM");
+    state = await command("REORDER",{itemIds},b);
+    assert.equal((await changed).action,"REORDER");
     assert.deepEqual(state.queue[0],before.queue[0]);
-    assert.deepEqual(state.queue.slice(4),otherBatch);
-    assert.deepEqual(state.queue.slice(1,4).map(item=>item._id),itemIds);
-    assert.deepEqual(state.queue[3].votes,[b]);
+    assert.deepEqual(state.queue.slice(1).map(item=>item._id),itemIds);
+    assert.deepEqual(state.queue[2].votes,[b]);
     for (const key of ["playing","anchor","position"]) assert.equal(state[key],before[key]);
-    await command("REORDER_ALBUM",{...reorder,version:before.version},a,409);
+    await command("REORDER",{itemIds,version:before.version},b,409);
     state = await command("NEXT");
-    assert.equal(state.queue[0]._id,itemIds[0]);
-    await command("REORDER_ALBUM",reorder,a,400);
-    state = await command("REORDER_ALBUM",{albumBatchId,itemIds:[itemIds[2],itemIds[1]]});
-    assert.equal(state.queue[0]._id,itemIds[0]);
-    assert.equal(state.queue[1]._id,itemIds[2]);
+    assert.equal(state.queue[0]._id,otherBatch[2]._id);
     assert.equal((await Song.findById(tracks[2].id)).trackNumber,1);
     await command("CLOSE",{},a,204);
     await call("/rooms",{albumId,songId:song.id},400);

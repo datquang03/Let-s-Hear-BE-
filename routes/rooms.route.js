@@ -56,29 +56,11 @@ async function addAlbum(queue, user, body) {
   for (const item of ordered) queue.push({song:item._id, addedBy:user, albumId, albumBatchId});
 }
 
-function reorderAlbum(room, body) {
-  const batch = id(body.albumBatchId);
-  const belongs = item => batch.equals(item.albumBatchId);
-  const pending = room.queue.slice(1).filter(belongs);
-  check(pending.length, "Không có bài chờ trong nhóm album này", 404);
+function reorderQueue(room, body) {
+  const current = room.queue[0];
+  const pending = room.queue.slice(1);
   const ordered = inOrder(pending, body.itemIds, "_id");
-  let next = 0;
-  room.queue = room.queue.map((item,i) => i > 0 && belongs(item) ? ordered[next++] : item);
-}
-
-// Only the first waiting track of each album competes with singles and other albums.
-function nextByVotes(rest) {
-  const groups = new Set();
-  let winner;
-  for (const item of rest) {
-    if (item.albumBatchId) {
-      const batch = String(item.albumBatchId);
-      if (groups.has(batch)) continue;
-      groups.add(batch);
-    }
-    if (!winner || item.votes.length > winner.votes.length) winner = item;
-  }
-  return winner;
+  room.queue = current ? [current,...ordered] : ordered;
 }
 function view(room,user) {
   return { _id:room._id, host:room.host, members:room.members, queue:room.queue,
@@ -140,8 +122,8 @@ router.post("/:roomId/commands",async(req,res)=>{
   const recipients = room.members.map(String);
   check(Number.isSafeInteger(version) && version>=0);
   check(version===room.__v,"Phòng đã thay đổi",409);
-  check(["ADD","ADD_ALBUM","REORDER_ALBUM","REMOVE","VOTE","UNVOTE","PLAY","PAUSE","SEEK","NEXT","TRANSFER","KICK","ROTATE_INVITE","LEAVE","CLOSE"].includes(action));
-  check(host || ["ADD","ADD_ALBUM","VOTE","UNVOTE","LEAVE"].includes(action),"Chỉ chủ phòng được thao tác",403);
+  check(["ADD","ADD_ALBUM","REORDER","REMOVE","VOTE","UNVOTE","PLAY","PAUSE","SEEK","NEXT","TRANSFER","KICK","ROTATE_INVITE","LEAVE","CLOSE"].includes(action));
+  check(host || ["ADD","ADD_ALBUM","REORDER","VOTE","UNVOTE","LEAVE"].includes(action),"Chỉ chủ phòng được thao tác",403);
   if (action === "CLOSE" || (action === "LEAVE" && room.members.length === 1)) {
     await archiveRoom(room._id,publish,version);
     await roomChanged(room,recipients,"CLOSE");
@@ -149,8 +131,8 @@ router.post("/:roomId/commands",async(req,res)=>{
   }
   if (action === "ADD_ALBUM") {
     await addAlbum(room.queue,user,req.body);
-  } else if (action === "REORDER_ALBUM") {
-    reorderAlbum(room,req.body);
+  } else if (action === "REORDER") {
+    reorderQueue(room,req.body);
   } else if (action === "ADD") {
     check(room.queue.length < capacity,"Hàng đợi đã đầy",409);
     const song = id(req.body.songId);
@@ -177,9 +159,7 @@ router.post("/:roomId/commands",async(req,res)=>{
     if (action !== "SEEK") room.playing=action==="PLAY";
   } else if (action==="NEXT") {
     check(room.queue.length,"Hàng đợi trống",409);
-    const rest = room.queue.slice(1);
-    const winner = nextByVotes(rest);
-    room.queue = winner ? [winner,...rest.filter(item=>item!==winner)] : [];
+    room.queue = room.queue.slice(1);
     reset(room,room.playing);
   } else if (action==="TRANSFER") {
     const to = id(req.body.userId);

@@ -6,7 +6,7 @@ const lines={
  ARTIST_INFO:["Ghé góc nghệ sĩ nhé!|Tui vừa mở hồ sơ nghệ sĩ.|Đổi sóng sang chuyện âm nhạc nào.|Có thể bạn muốn biết điều này.", "Nhân vật hôm nay là|Cùng tìm hiểu về|Mời cả phòng làm quen với|Tâm điểm là|Tên trên sóng là"],
  ALBUM_INFO:["Mở ngăn đĩa nhé!|Tui vừa xem phần giới thiệu album.|Tạm gác danh sách phát một nhịp nhé.|Đến góc chuyện album rồi!", "Cùng khám phá|Album hôm nay là|Tâm điểm là|Tựa đĩa là|Ghé qua album"],
  SONG_INFO:["Đến góc chuyện bài hát rồi!|Tui vừa tra thư viện.|Ghé trạm nhạc nhé!|Tui vừa xem thông tin bài hát.", "Ca khúc bạn hỏi là|Cùng tìm hiểu về|Tên bài là|Tâm điểm là|Bài hát hôm nay là"],
- GREETING:["Chào cả phòng!|A lô, RAY đây!|Bắt được sóng rồi!|Xin chào từ trạm nhạc!", "Hôm nay nghe gì?|Ai chọn bài mở màn nào?|Thử jazz hay pop?|Cần tui tìm bài nào không?|Mở màn nhẹ hay thật sôi động?"],
+ GREETING:["Alo alo, anten vàng đây!|Có gì hot zậy ní?|Bắt được sóng rồi!|Xin chào từ trạm nhạc!", "Hôm nay nghe gì?|Ai chọn bài mở màn nào?|Thử jazz hay pop?|Cần tui tìm bài nào không?|Mở màn nhẹ hay thật sôi động?"],
  GENERAL_CHAT:["RAY đang trực sóng.|Tui là radio ảo đây.|Anten đã vào vị trí.|Sóng nhạc vẫn ở đây.", "Chúc bạn một ngày dễ chịu.|Chúc cả phòng nghe vui.|Cứ thong thả nhé.|Mong bạn có chút thời gian thư giãn.|Chúc bạn có khoảng nghỉ thật êm."],
  JOKE_REQUEST:["Đố cả phòng nhé!|Tin vui từ trạm radio!|Đến giờ hài sóng ngắn!|Một câu đùa nhẹ thôi nha.", "Sao loa không giữ bí mật? Vì chuyện gì cũng phát ra ngoài!|Radio đi biển làm gì? Đi bắt sóng!|Anten học môn gì giỏi? Môn tiếp sóng!|Bass đi thang máy bấm tầng nào? Tầng trầm!|Nốt nhạc nào thích hỏi đường? Nốt Đô, vì cứ hỏi đi đâu!"],
  PERSONALITY_QUESTION:["Tui là RAY, radio ảo của Let's Hear.|RAY đây, DJ ảo của phòng.|Tui là linh vật radio của Let's Hear.|Tui là trợ lý nhạc ảo RAY.", "Gu giả lập của tui nghiêng về piano ngày mưa.|Tui thích chơi chữ hơn chơi trống.|Đặc sản của tui là bắt sóng và tìm nhạc.|Tui chọn bài bằng dữ liệu trong thư viện.|Gu radio của tui là bass gọn và giai điệu êm."],
@@ -22,7 +22,7 @@ const lines={
  MUSIC_TRIVIA:["Một chút kiến thức nhạc nhé.|Góc mọt nhạc đây.|Tui giải thích ngắn nhé.|Chuyển sang sóng kiến thức.", "Nói gọn|Ý chính|Điểm cần nhớ|Tóm tắt|Giải thích nhanh"]
 };
 const openers={
- MUSIC_RECOMMENDATION:"Để tui chọn thử.|Cùng đổi sóng nhé.|Tới lượt radio đề cử.|Gợi ý cho cả phòng đây.",
+ MUSIC_RECOMMENDATION:"Để DJ RAY cook chút nha.|Cùng đổi sóng nhé.|Tới lượt radio đề cử.|Gợi ý cho cả phòng đây.",
  SONG_SEARCH:"Tui vừa dò tên bài.|Đang xem mục bài hát.|Đây là kết quả theo tên.|Tui tìm trong thư viện rồi.",
  ARTIST_SEARCH:"Tui vừa tra nghệ sĩ.|Tìm theo nghệ sĩ nhé.|Tui dò danh sách ca sĩ rồi.|Chuyển sang kênh nghệ sĩ.",
  ALBUM_SEARCH:"Tui vừa xem mục album.|Tìm theo đĩa nhạc nhé.|Mở ngăn album nào.|Dò tên album xong rồi.",
@@ -47,6 +47,14 @@ const describe=tags=>tags.map(t=>Object.hasOwn(meanings,t)?meanings[t]:t).join("
 export function render(plan,ctx,entry,question){
   const q=fold(question);
   const prefix=entry.text;
+  if(plan.options) return prefix;
+  if(plan.intent==="UNKNOWN") return prefix;
+  if(plan.intent==="MUSIC_OPINION" && /\b(bai|nhac|song)\b/.test(q)){
+    if(!ctx.current) return "Chưa có bài nào để nhận xét. Chọn một bài trong hàng đợi nha!";
+    const genre=ctx.current.genre;
+    return (typeof genre==="string" && genre ? "Bài này thuộc thể loại "+genre+". " : "")+
+      "Gu mỗi người mỗi khác, còn anten tui thì duyệt!";
+  }
   if(ctx.profile){
     const {error,title,selected}=ctx.profile;
     if(error) return error;
@@ -67,8 +75,8 @@ export function render(plan,ctx,entry,question){
     const variant=Number(entry.id.split("-").at(-1));
     const phrases=["Điểm hợp gu là "+reason+".","Tui chọn vì "+reason+".","Lý do là "+reason+".",
       "Điểm chung với yêu cầu là "+reason+".","Gợi ý này dựa trên "+reason+"."];
-    const offer=ctx.cards.length>1 && variant===0 ? " Cả phòng muốn bình chọn không?":"";
-    return prefix+" "+track(top)+". "+phrases[variant]+gap+offer;
+    const intro=/\b(buon|co don|stress|that tinh|met moi|dau long)\b/.test(q)?"Bạn thử nghe":prefix;
+    return intro+" "+track(top)+". "+phrases[variant]+gap;
   }
   if(plan.intent==="CURRENT_SONG_INFO"){
     const s=ctx.current;
@@ -87,6 +95,7 @@ export function render(plan,ctx,entry,question){
   return prefix;
 }
 export function presentation(plan,ctx){
+  if(plan.options && plan.intent==="GENERAL_CHAT") return {personality:"CHILL",emotion:"HAPPY",animation:"nod",pose:{emotion:"happy",animation:"nod"}};
   if(plan.sleepy) return {personality:"SLEEPY",emotion:"SLEEPY",animation:"nod",pose:{emotion:"sleepy",animation:"sleepy"}};
   const [personality,emotion,animation,face,motion]=({
     JOKE_REQUEST:["COMEDIAN","HAPPY","celebrate","laughing","laugh"],

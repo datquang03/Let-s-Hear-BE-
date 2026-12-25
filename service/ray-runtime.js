@@ -25,6 +25,13 @@ async function acquire(signal){
 }
 
 export async function dialogue(plan,ctx,recent,signal){
+  if(plan.options){
+    const entries=plan.options.map((text,i)=>({id:"chat-"+plan.topic+"-"+i,text}));
+    const fresh=entries.filter(e=>!recent.includes(e.id));
+    const entry=fresh.length ? fresh[randomInt(fresh.length)] :
+      entries.reduce((a,b)=>recent.indexOf(a.id)>recent.indexOf(b.id)?a:b);
+    return {entry,source:"local-rules"};
+  }
   const choices=bank[plan.intent].filter(e=>!recent.includes(e.id));
   const start=randomInt(choices.length);
   const samples=choices.slice(start).concat(choices.slice(0,start)).slice(0,4);

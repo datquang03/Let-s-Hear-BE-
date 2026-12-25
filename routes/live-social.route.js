@@ -48,7 +48,7 @@ function loadRoom(req) {
 router.get("/features",guard,async(req,res)=>{
   check(await loadRoom(req),"Không tìm thấy phòng",404);
   res.json({data:{version:4,polls:true,recap:true,presence:enabled(),transport:"rest",heartbeatMs:20000,leaseMs,states,
-    mascotAI:Boolean(rayConfig()),mascotEngine:"ray-local-v2",momentToleranceMs,mentions:true,maxMentionUsers:5,liveEmojis,chatEmojis:emojis,
+    mascotAI:Boolean(rayConfig()),mascotEngine:"ray-local-v4",momentToleranceMs,mentions:true,maxMentionUsers:5,liveEmojis,chatEmojis:emojis,
     socketMode:process.env.VERCEL==="1"?"change-stream":"local"}});
 });
 

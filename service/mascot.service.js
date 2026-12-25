@@ -7,6 +7,9 @@ import {musicContext,verifyCards} from "./mascot-music.service.js";
 import {recognize,isMusic} from "./ray-intent.js";
 import {presentation,render} from "./ray-dialogue.js";
 import {dialogue} from "./ray-runtime.js";
+import {resolvePersonality} from "./ray-personality.js";
+import {rayPresentation,animationDurations} from "./ray-emotion.js";
+import {getRayMemory,saveRayMemory,deleteRayMemory} from "./ray-memory.js";
 
 const Ask = mongoose.model("MascotAsk", new mongoose.Schema({
   _id:String, payload:Object, expires:{type:Date,expires:0}
@@ -17,7 +20,10 @@ const allowed = ok => check(ok,"RAY không thể trả lời nội dung này",40
 export const rayConfig=()=>process.env.RAY_ENABLED==="1";
 const sessions=new Map();
 const sessionKey=(roomId,user)=>String(roomId)+":"+user;
-export function resetRay(roomId,user){sessions.delete(sessionKey(roomId,user));}
+export function resetRay(roomId,user){
+  sessions.delete(sessionKey(roomId,user));
+  void deleteRayMemory(roomId,user);
+}
 function session(roomId,user){
   const key=sessionKey(roomId,user);
   const now=Date.now();
@@ -73,6 +79,13 @@ export async function askRay(req,limit,publish) {
   const signal=AbortSignal.timeout(7000);
   if(req.body.useContext===false || req.body.resetContext===true) resetRay(ref.roomId,ref.user);
   const state=req.body.useContext===false ? {ids:[],lines:[]} : session(ref.roomId,ref.user);
+  if(req.body.useContext!==false){
+    const persisted=await getRayMemory(ref.roomId,ref.user);
+    if(persisted?.recentResponseIds?.length){
+      state.lines=[...new Set([...(persisted.recentResponseIds||[]),...state.lines])].slice(0,20);
+      state.ids=[...new Set([...(persisted.recentSongIds||[]),...(state.ids||[])])].slice(0,24);
+    }
+  }
   const plan=recognize(question,state.plan);
   const ctx=await musicContext(plan,initial,state.ids,ref.user,req.body.personalize===true,signal,safe);
   const profile=ctx.profile;
@@ -89,11 +102,38 @@ export async function askRay(req,limit,publish) {
   if(!message.trim() || !safe(message.replace(/:/g,"").replace(/\d+/g,"0"))) unavailable();
   if(!await verifyCards(ctx.cards)) unavailable("RAY_TRACK_CHANGED");
   signal.throwIfAborted();
-  const payload={eventId:randomUUID(),messageId:ref.messageId,roomId:ref.roomId,message,
-    ...presentation(plan,ctx),intent:plan.intent,source:origin,confidence:plan.confidence,
+  const basePresentation=presentation(plan,ctx);
+  const personality=resolvePersonality(req.body.personality,{slangEnabled:req.body.slangEnabled,profanityEnabled:req.body.profanityEnabled});
+  const advancedMap={
+    GREETING:["greeting","wave"],MASCOT_INTERACTION:["ask_sing","sing"],
+    MASCOT_SING:["ask_sing","sing"],MASCOT_DANCE:["ask_dance","dance"],
+    MASCOT_RAP:["ask_rap","rap"],JOKE_REQUEST:["funny","laugh"],
+    PLAYFUL_TEASING:["insult","annoyed"],PERSONALITY_QUESTION:["thinking","think"],
+    GENERAL_CHAT:["thinking","nod"],UNKNOWN:["error","error"],
+    COMPLIMENT:["compliment","blush"],MUSIC_RECOMMENDATION:["music_recommend","nod"]
+  };
+  const qLower=question.toLowerCase();
+  let advancedKey=advancedMap[plan.intent]?.[0]||"thinking";
+  let advancedAnimation=advancedMap[plan.intent]?.[1]||"think";
+  if(/\bnhảy|dance|quẩy\b/u.test(qLower)){advancedKey="ask_dance";advancedAnimation="dance";}
+  else if(/\bhát|sing\b/u.test(qLower)&&!/bài hát|tìm bài hát/u.test(qLower)){advancedKey="ask_sing";advancedAnimation="sing";}
+  else if(/\brap\b/u.test(qLower)){advancedKey="ask_rap";advancedAnimation="rap";}
+  else if(/\bxoay|spin\b/u.test(qLower)){advancedKey="ask_spin";advancedAnimation="spin";}
+  else if(/\bngủ|sleep\b/u.test(qLower)){advancedKey="sleep";advancedAnimation="sleep";}
+  else if(/\bđánh giá|mừng|celebrate\b/u.test(qLower)){advancedKey="celebrate";advancedAnimation="celebrate";}
+  else if(/\bbuồn|stress|áp lực|cô đơn|khóc\b/u.test(qLower)){advancedKey="sadness";advancedAnimation="nod";}
+  const advanced=rayPresentation(advancedKey,basePresentation.emotion,basePresentation.animation);
+  const duration=animationDurations[advancedAnimation]??Math.min(10000,Math.max(4500,message.length*55));
+  const now=new Date();
+  const payload={eventId:randomUUID(),serverTime:now.toISOString(),startedAt:now.toISOString(),
+    messageId:ref.messageId,roomId:ref.roomId,message,
+    ...basePresentation,intent:plan.intent,source:origin,confidence:plan.confidence,
     cards:ctx.cards,recommendedSongIds:ctx.cards.map(c=>c.songId),
     recommendationReasons:ctx.cards.map(c=>c.reason),suggestedActions:ctx.cards.map(c=>({type:"open-song",songId:c.songId})),
-    reaction:"🎵",displayDurationMs:Math.min(10000,Math.max(4500,message.length*55))};
+    reaction:"🎵",displayDurationMs:duration,
+    performance:{type:advancedAnimation,emotion:advanced.emotion,durationMs:duration,
+      prop:advanced.prop,intensity:.85,syncToBeat:["sing","dance","rap","jump","spin"].includes(advancedAnimation)},
+    engine:{version:4,intent:plan.intent,confidence:plan.confidence,personality:personality.mode}};
   const room=await source(ref);
   const fromQueue=plan.profile && !plan.profile.name && !plan.profile.id;
   if ((isMusic(plan.intent) || ctx.current || fromQueue) && String(initial.queue?.[0]?.song)!==String(room.queue?.[0]?.song))
@@ -110,6 +150,15 @@ export async function askRay(req,limit,publish) {
         requireInstrumental:plan.requireInstrumental};
       state.ids=[...new Set([...payload.recommendedSongIds,...state.ids])].slice(0,24);
     }
+    void saveRayMemory(ref.roomId,ref.user,{
+      conversationTurn:(state.conversationTurn??0)+1,
+      lastIntent:plan.intent,
+      lastTopic:plan.topic??plan.query??plan.intent,
+      lastEmotion:payload.performance.emotion,
+      recentIntents:[plan.intent,...(state.recentIntents||[])].slice(0,10),
+      recentResponseIds:[entry.id,...(state.lines||[])].slice(0,20),
+      recentSongIds:state.ids||[]
+    });
   }
   await Ask.updateOne({_id:key},{$set:{payload}});
   return payload;

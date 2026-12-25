@@ -5,6 +5,10 @@ import {recognize,tagsOf} from "../service/ray-intent.js";
 import {bank} from "../service/ray-dialogue.js";
 import {rankSongs,r2Available,verifyCards,personalSignals} from "../service/mascot-music.service.js";
 import {dialogue} from "../service/ray-runtime.js";
+import {normalizeRayText} from "../service/ray-normalizer.js";
+import {resolvePersonality,personalities} from "../service/ray-personality.js";
+import {rayPresentation,animationDurations} from "../service/ray-emotion.js";
+import {getRayMemory,saveRayMemory,deleteRayMemory} from "../service/ray-memory.js";
 
 test("RAY Vietnamese, English, slang, typo and constraints",()=>{
   for(const [text,tag] of [["nhạc chill","chill"],["nhac chil","chill"],["nhạc suy","sad"],
@@ -20,6 +24,25 @@ test("RAY Vietnamese, English, slang, typo and constraints",()=>{
   assert.equal(recognize("bài nào giống bài này").intent,"SIMILAR_SONGS");
   assert.equal(recognize("bài này nghe chán quá").change,true);
   assert.ok(tagsOf("lo-fi").includes("lofi"));
+});
+
+test("RAY V4 normalizes teencode and exposes personality, emotion and memory",async()=>{
+  for(const text of ["@ray may ngu qua","@ray m nguuuuu","@ray sao m ngáo z","@ray con radio nay kho vay"]){
+    assert.ok(normalizeRayText(text).search.length);
+  }
+  assert.equal(normalizeRayText("nguuuuu").normalized,"ngu");
+  const chill=resolvePersonality("CHILL",{profanityEnabled:false});
+  assert.equal(chill.mode,"CHILL");
+  assert.equal(chill.profanityEnabled,false);
+  assert.equal(personalities.GEN_Z.slangEnabled,true);
+  assert.equal(rayPresentation("ask_sing").emotion,"SINGING");
+  assert.equal(animationDurations.sing,10000);
+  await saveRayMemory("room-v4","user-v4",{recentResponseIds:["greeting-0"],recentSongIds:["song"]});
+  const memory=await getRayMemory("room-v4","user-v4");
+  assert.ok(memory);
+  assert.ok(memory.recentResponseIds.includes("greeting-0"));
+  await deleteRayMemory("room-v4","user-v4");
+  assert.equal(await getRayMemory("room-v4","user-v4"),null);
 });
 
 test("RAY follow-ups preserve constraints, reset genre, avoid repeated songs",()=>{

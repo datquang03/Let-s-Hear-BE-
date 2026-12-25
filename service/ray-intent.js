@@ -1,4 +1,6 @@
+import {conversation} from "./ray-conversation.js";
 import {fold} from "../utils/music-search.js";
+import {normalizeRayText} from "./ray-normalizer.js";
 
 const groups={
   genre:"pop rock piano jazz classical phonk electronic acoustic indie lofi rnb hiphop soundtrack edm funk rap dance",
@@ -81,7 +83,10 @@ function profileRequest(q,previous){
   return {kind,name:here?"":name.slice(0,100),topic};
 }
 export function recognize(text,previous={}){
-  const q=fold(text).replace(/\b(ko|khum|hok|k)\b/g,"khong").replace(/\b(nhaccc|nhak|nhacc)\b/g,"nhac");
+  const normalized=normalizeRayText(text);
+  const q=normalized.search.replace(/\b(ko|khum|hok|k)\b/g,"khong").replace(/\b(nhaccc|nhak|nhacc)\b/g,"nhac");
+  const chat=conversation(q);
+  if(chat) return chat;
   const profile=profileRequest(q,previous);
   if(profile) return {profile,intent:profile.kind.toUpperCase()+"_INFO",tags:[],query:profile.name,confidence:.92};
   const change=/\b(doi vibe|chan qua|doi sang|thoi doi|switch to)\b/.test(q);
@@ -112,6 +117,7 @@ export function recognize(text,previous={}){
   const query=(album || (artistName!=="ai" && artistName) || named || (!yes.length && !no.length && search && !/^(gi|nao|something|cai gi)/.test(search) && search) || prior.query || "").slice(0,60);
   if(named || artistName || album) yes=[];
   let intent=conversational.find(([,re])=>re.test(q))?.[0];
+  if(intent==="GENERAL_CHAT" && /\b(tim|nghe gi|goi y|cho.*nhac)\b/.test(q)) intent=undefined;
   if(similar) intent="SIMILAR_SONGS";
   else if(current && !change && !["MUSIC_OPINION","ROOM_QUEUE_QUERY"].includes(intent)) intent="CURRENT_SONG_INFO";
   else if(!intent){

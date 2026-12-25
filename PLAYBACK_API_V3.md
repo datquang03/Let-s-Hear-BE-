@@ -149,11 +149,11 @@ POST /api/rooms/:roomId/commands. Mỗi lệnh dùng version của trạng thái
 |---|---|---|
 |ADD|Thành viên|songId, nối vào cuối. Bài đầu tiên ở trạng thái pause.|
 |ADD_ALBUM|Thành viên|albumId, tùy chọn songIds. Nối cả nhóm bài khả dụng vào cuối hàng đợi.|
-|REORDER_ALBUM|Host|albumBatchId và itemIds của toàn bộ bài đang chờ trong nhóm, theo thứ tự mới.|
-|VOTE, UNVOTE|Thành viên|itemId của mục chờ. Mỗi người một phiếu mỗi mục.|
+|REORDER|Thành viên|itemIds là ID đầy đủ của các bài chờ theo thứ tự mới. Giữ bài hiện tại. Cho phép đổi thứ tự các bài chờ cùng album.|
+|VOTE, UNVOTE|Thành viên|itemId của mục chờ. Mỗi người một phiếu mỗi mục. Phiếu hiển thị nhưng không quyết định thứ tự phát.|
 |PLAY, PAUSE|Host|position bằng giây thực tại thời điểm bấm, từ 0 đến thời lượng hoặc 86400 khi chưa biết thời lượng.|
 |SEEK|Host|position như trên, giữ nguyên trạng thái playing.|
-|NEXT|Host|Bỏ bài hiện tại, chọn mục nhiều phiếu nhất trong các bài lẻ và bài chờ đầu tiên của mỗi nhóm album. Hòa phiếu chọn mục tới trước. Giữ playing nếu còn bài.|
+|NEXT|Host|Bỏ bài hiện tại và phát mục đầu tiên còn lại trong hàng đợi. Giữ playing nếu còn bài.|
 |REMOVE|Host|itemId, xóa đúng mục. Xóa bài hiện tại đưa mục đầu còn lại về pause ở giây 0.|
 |TRANSFER|Host|userId của thành viên khác đang hoạt động, đổi host và mã mời.|
 |KICK|Host|userId của thành viên khác, thu hồi quyền và đổi mã mời.|
@@ -215,13 +215,13 @@ Trong phòng có sẵn, gửi POST /api/rooms/:roomId/commands. Dùng version hi
 {"_id":"650000000000000000000061","song":"650000000000000000000001","addedBy":"650000000000000000000051","votes":[],"albumId":"650000000000000000000021","albumBatchId":"650000000000000000000070"}
 ```
 
-Khi host kéo thả, lấy data.queue.slice(1), lọc đúng albumBatchId, gửi tất cả _id của các mục chờ thuộc nhóm theo thứ tự mới. itemIds dùng ID mục queue, không dùng ID bài hát. Ví dụ đảo hai mục
+Mọi thành viên có thể kéo thả các bài chờ. Gửi toàn bộ ID mục trong data.queue.slice(1), theo thứ tự mới; không gửi bài hiện tại. Có thể đổi chỗ hai bài trong cùng album hoặc xen kẽ với album khác. Phiếu được giữ nhưng không ảnh hưởng bài phát tiếp. Ví dụ sắp xếp lại hàng đợi
 
 ```json
-{"action":"REORDER_ALBUM","version":6,"albumBatchId":"650000000000000000000070","itemIds":["650000000000000000000062","650000000000000000000061"]}
+{"action":"REORDER","version":6,"itemIds":["650000000000000000000062","650000000000000000000061"]}
 ```
 
-Không cho kéo bài hiện tại. Giữ nguyên vị trí phát, người thêm, phiếu bầu và các mục ngoài nhóm. 400 khi thiếu, trùng hoặc lẫn mục khác nhóm, 403 nếu không phải host, 404 nếu nhóm không còn mục chờ, 409 nếu version cũ. Tải lại phòng trước khi thử lại sau xung đột. Không gọi API reorder album quản trị. Phiếu của các bài sau trong nhóm được giữ cho đến khi bài đó đứng đầu nhóm chờ. Bài lẻ hoặc nhóm khác có thể xen vào nếu nhiều phiếu hơn.
+Server giữ nguyên vị trí phát, người thêm, phiếu bầu và metadata album. 400 khi thiếu, trùng hoặc lẫn bài hiện tại. 409 nếu version cũ. Tải lại phòng trước khi thử lại sau xung đột.
 
 ### Socket.IO và khôi phục đồng bộ
 
